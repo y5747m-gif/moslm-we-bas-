@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Status-bar icon: white silhouette (Android ignores colour here). -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M10.48,4.02A9,9 0,1 0,19.48 16.02A7.5,7.5 0,0 1,10.48 4.02Z" />
+    <path
+        android:pathData="M15.56,6.85A3.2,3.2 0,0 1,18.15 9.44M16.04,4.09A6,6 0,0 1,20.91 8.96"
+        android:strokeColor="#FFFFFF"
+        android:strokeLineCap="round"
+        android:strokeWidth="1.7" />
+</vector>

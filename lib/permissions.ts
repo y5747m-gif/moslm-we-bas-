@@ -224,13 +224,12 @@ async function releaseWebWakeLock(): Promise<void> {
 export async function enforceRinging(): Promise<void> {
   if (isNativeApp()) {
     try {
-      // 1) صوت أقصى + قفل استيقاظ (كما كان)
-      await AlarmPower.setVolumeMax();
       await AlarmPower.acquireWakeLock();
-      // 2) الرنين الأصلي الكامل: صوت منبه متواصل + اهتزاز + نداء بالاسم
-      //    + إشعار ملء الشاشة، ويعمل حتى لو مات الـ WebView
+      // الرنين الأصلي الكامل: صوت منبه متواصل بأقصى صوت + اهتزاز + نداء
+      // بالاسم + إشعار ملء الشاشة. الرنّان نفسه يحفظ مستوى الصوت ويعيده؛
+      // رفعه هنا أيضاً كان يجعل «الأصلي» المحفوظ هو الأقصى فيبقى الصوت عالياً.
       await AlarmPower.startRinging();
-      console.log("🔊 Native enforce: volume MAX + wake lock + native ringing engine");
+      console.log("🔊 Native enforce: wake lock + native ringing engine");
     } catch (e) {
       console.warn("[enforce] native failed:", e);
     }

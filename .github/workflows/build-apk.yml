@@ -205,6 +205,8 @@ jobs:
           retention-days: 30
 
       - name: Publish GitHub Release
+        # الرابط العام للمستخدمين يتحدّث من الفرع الرئيسي فقط، لا من فروع المراجعة
+        if: github.ref == 'refs/heads/main'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: apk-latest

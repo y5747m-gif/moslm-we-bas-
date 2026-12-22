@@ -63,6 +63,7 @@ public final class AlarmScheduler {
     private static final int REQ_OPEN_RING = 4102;
     private static final int REQ_OPEN_STATUS = 4105;
     private static final int REQ_TEST = 4104;
+    private static final int REQ_SNOOZE = 4106;
     private static final long DAY_MS = 86400000L;
 
     private AlarmScheduler() {}
@@ -230,6 +231,39 @@ public final class AlarmScheduler {
             flags |= PendingIntent.FLAG_IMMUTABLE;
         }
         return PendingIntent.getBroadcast(ctx, REQ_TEST, i, flags);
+    }
+
+    private static PendingIntent snoozePendingIntent(Context ctx) {
+        Intent i = new Intent(ctx, AlarmReceiver.class);
+        i.setAction(ACTION_FIRE);
+        i.setPackage(ctx.getPackageName());
+        i.putExtra(AlarmReceiver.EXTRA_SNOOZE, true);
+        int flags = PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE;
+        return PendingIntent.getBroadcast(ctx, REQ_SNOOZE, i, flags);
+    }
+
+    /** عودة الرنين بعد الغفوة (أو بعد استراحة حد الأمان). */
+    public static void scheduleSnooze(Context ctx, long at) {
+        AlarmStore.setSnoozeUntil(ctx, at);
+        AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+        if (am == null) return;
+        PendingIntent pi = snoozePendingIntent(ctx);
+        try {
+            am.setAlarmClock(new AlarmManager.AlarmClockInfo(at, openStatusPendingIntent(ctx)), pi);
+        } catch (Throwable t) {
+            Log.e(TAG, "snooze setAlarmClock failed, using inexact fallback", t);
+            am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, pi);
+        }
+    }
+
+    public static void cancelSnooze(Context ctx) {
+        try {
+            AlarmManager am = (AlarmManager) ctx.getSystemService(Context.ALARM_SERVICE);
+            if (am != null) am.cancel(snoozePendingIntent(ctx));
+        } catch (Throwable t) {
+            Log.w(TAG, "cancel snooze failed: " + t.getMessage());
+        }
+        AlarmStore.setSnoozeUntil(ctx, 0L);
     }
 
     /**

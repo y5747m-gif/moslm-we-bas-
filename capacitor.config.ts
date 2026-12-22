@@ -11,7 +11,7 @@ const config: CapacitorConfig = {
   },
   plugins: {
     LocalNotifications: {
-      smallIcon: "ic_launcher",
+      smallIcon: "ic_stat_alarm",
       iconColor: "#10b981",
       // لا نضع sound هنا: ملف res/raw غير موجود وكان يُنتج تحذيراً،
       // وصوت الرنين الحقيقي يأتي من المحرك الأصلي (AlarmRinger) على قناة

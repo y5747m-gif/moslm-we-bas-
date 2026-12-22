@@ -1,10 +1,11 @@
 {
   "name": "hatsally-fajr-alarm",
-  "version": "5.3.1",
+  "version": "5.4.0",
   "private": true,
   "description": "هتصلي يعني هتصلي - منبه الفجر الذكي (PWA + تطبيق أندرويد APK أصلي)",
   "scripts": {
     "generate:alarm": "node scripts/generate-alarm-constants.mjs",
+    "generate:texts": "node scripts/religious-texts.mjs",
     "dev": "npm run generate:alarm && next dev",
     "build": "npm run generate:alarm && next build",
     "start": "next start",
@@ -17,7 +18,8 @@
     "apk:assemble": "cd android && ./gradlew assembleDebug",
     "test:vision": "npx tsx scripts/vision-test.ts",
     "test:alarm": "npx tsx scripts/schedule-test.ts",
-    "test": "npm run test:alarm"
+    "test:session": "npx tsx scripts/session-test.ts",
+    "test": "npm run test:alarm && npm run test:session"
   },
   "dependencies": {
     "@capacitor-community/text-to-speech": "^8.0.2",

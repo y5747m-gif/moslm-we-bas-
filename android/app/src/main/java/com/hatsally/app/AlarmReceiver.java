@@ -28,6 +28,9 @@ public class AlarmReceiver extends BroadcastReceiver {
     /** يُحمل في بث الاختبار الحقيقي حتى لا يستهلك موعد اليوم */
     public static final String EXTRA_TEST = "hatsally_test";
 
+    /** بث العودة من الغفوة */
+    public static final String EXTRA_SNOOZE = "hatsally_snooze";
+
     private static PowerManager.WakeLock wakeLock;
 
     /**
@@ -66,6 +69,14 @@ public class AlarmReceiver extends BroadcastReceiver {
                 return;
             }
             if (!AlarmScheduler.ACTION_FIRE.equals(action)) return;
+
+            if (intent != null && intent.getBooleanExtra(EXTRA_SNOOZE, false)) {
+                // الغفوة الملغاة (اكتمل التحقق) تترك snoozeUntil = 0
+                if (AlarmStore.snoozeUntil(context) > 0L) {
+                    AlarmScheduler.startGuardService(context, AlarmGuardService.ACTION_RING_SNOOZED);
+                }
+                return;
+            }
 
             boolean isTest = intent != null && intent.getBooleanExtra(EXTRA_TEST, false);
 
