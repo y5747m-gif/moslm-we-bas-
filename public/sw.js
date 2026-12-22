@@ -579,8 +579,10 @@ self.addEventListener("notificationclick", (event) => {
       clients.matchAll({ type: "window" }).then((clientList) => {
         for (const client of clientList) {
           if (client.url.includes(self.location.origin) && "focus" in client) {
-            // الضغط على جسم تنبيه المنبه يوقظ الصفحة رنيناً (وليس مجرد تركيز صامت)
-            if (data && data.persistent === true) {
+            // الضغط على جسم تنبيه المنبه يوقظ الصفحة رنيناً (وليس مجرد تركيز صامت).
+            // إشعار الحارس يعني أن المنبه مضبوط فقط: لمسه يفتح التطبيق دون رنين،
+            // والصفحة تلحق بالموعد الفائت بنفسها.
+            if (data && data.persistent === true && data.guard !== true) {
               client.postMessage({ type: "ALARM_TRIGGERED", name: data.name, stage: data.stage || "ringing", version: APP_VERSION });
             }
             return client.focus();
