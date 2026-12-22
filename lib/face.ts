@@ -29,6 +29,8 @@ export function loadFaceEngine(): Promise<boolean> {
     try {
       const mod = (await import("@vladmandic/face-api")) as unknown as FaceApi;
       api = mod;
+      // بدون WebGL يجرّب tfjs محركاً غير متزامن؛ انتظره (أو سقوطه إلى cpu)
+      await (api as unknown as { tf: { ready: () => Promise<void> } }).tf.ready();
       await api.nets.tinyFaceDetector.loadFromUri("/models");
       const tinyNet = api.nets as unknown as {
         faceLandmark68TinyNet: { loadFromUri: (u: string) => Promise<void> };

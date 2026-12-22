@@ -2,6 +2,7 @@ package com.hatsally.app;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.os.UserManager;
 
 import java.util.Calendar;
 
@@ -45,6 +46,12 @@ public final class AlarmStore {
     private static final String K_VOLUME_SAVED = "originalVolumeSaved";
     private static final String K_ORIGINAL_ALARM_VOLUME = "originalAlarmVolume";
     private static final String K_ORIGINAL_MUSIC_VOLUME = "originalMusicVolume";
+    private static final String K_SNOOZE_UNTIL = "snoozeUntil";
+    private static final String K_FIRST_RING = "firstRingAt";
+    private static final String K_CAPPED = "ringCapped";
+
+    /** مرة واحدة لكل عملية: نقل الإعدادات القديمة إلى تخزين الإقلاع المباشر */
+    private static volatile boolean migrated = false;
 
     private AlarmStore() {}
 
@@ -68,8 +75,21 @@ public final class AlarmStore {
         public int graceMinutes = DEFAULT_GRACE_MINUTES;
     }
 
+    /**
+     * تخزين «محمي بالجهاز»: متاح بعد إعادة تشغيل الهاتف وقبل فتح قفله، حتى
+     * يرنّ الفجر لو أُعيد التشغيل ليلاً (تحديث نظام مثلاً).
+     */
     private static SharedPreferences prefs(Context ctx) {
-        return ctx.getApplicationContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        Context app = ctx.getApplicationContext();
+        Context device = app.createDeviceProtectedStorageContext();
+        if (!migrated) {
+            UserManager users = (UserManager) app.getSystemService(Context.USER_SERVICE);
+            if (users == null || users.isUserUnlocked()) {
+                device.moveSharedPreferencesFrom(app, PREFS_NAME);
+                migrated = true;
+            }
+        }
+        return device.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
     }
 
     public static Config load(Context ctx) {
@@ -116,6 +136,9 @@ public final class AlarmStore {
             .putString(K_SCHEDULE_STATUS, "FAILED")
             .remove(K_LAST_FIRED)
             .remove(K_LAST_MISSED)
+            .remove(K_SNOOZE_UNTIL)
+            .remove(K_FIRST_RING)
+            .remove(K_CAPPED)
             .commit();
     }
 
@@ -191,8 +214,10 @@ public final class AlarmStore {
     public static void setRinging(Context ctx, boolean ringing) {
         SharedPreferences.Editor e = prefs(ctx).edit().putBoolean(K_RINGING, ringing);
         if (ringing) {
+            long now = System.currentTimeMillis();
             long started = prefs(ctx).getLong(K_RING_STARTED, 0L);
-            if (started <= 0L) e.putLong(K_RING_STARTED, System.currentTimeMillis());
+            if (started <= 0L) e.putLong(K_RING_STARTED, now);
+            if (prefs(ctx).getLong(K_FIRST_RING, 0L) <= 0L) e.putLong(K_FIRST_RING, now);
         } else {
             e.putLong(K_RING_STARTED, 0L);
         }
@@ -205,6 +230,33 @@ public final class AlarmStore {
 
     public static long ringStartedAt(Context ctx) {
         return prefs(ctx).getLong(K_RING_STARTED, 0L);
+    }
+
+    /** أول رنين لهذا الموعد (يبقى عبر الغفوة والاستراحات) */
+    public static long firstRingAt(Context ctx) {
+        return prefs(ctx).getLong(K_FIRST_RING, 0L);
+    }
+
+    public static void setSnoozeUntil(Context ctx, long millis) {
+        prefs(ctx).edit().putLong(K_SNOOZE_UNTIL, millis).commit();
+    }
+
+    public static long snoozeUntil(Context ctx) {
+        return prefs(ctx).getLong(K_SNOOZE_UNTIL, 0L);
+    }
+
+    /** بعد حد الأمان: رنّات قصيرة متكررة بدل الرنين المتواصل */
+    public static void setCapped(Context ctx, boolean capped) {
+        prefs(ctx).edit().putBoolean(K_CAPPED, capped).commit();
+    }
+
+    public static boolean isCapped(Context ctx) {
+        return prefs(ctx).getBoolean(K_CAPPED, false);
+    }
+
+    /** انتهت جلسة الرنين (تحقّق ناجح أو رنين جديد) */
+    public static void clearRingSession(Context ctx) {
+        prefs(ctx).edit().remove(K_FIRST_RING).remove(K_CAPPED).remove(K_SNOOZE_UNTIL).commit();
     }
 
     public static void setScheduledAt(Context ctx, long millis) {

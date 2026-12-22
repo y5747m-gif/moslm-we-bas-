@@ -93,12 +93,18 @@ public final class AlarmTexts {
     public static String guardSub(AlarmStore.Config cfg, boolean exact) {
         if (isAr(cfg.lang)) {
             return exact
-                ? "إشعار مثبت لا يمكن إزالته • المنبه يرنّ حتى لو أُغلق التطبيق 🔒"
+                ? "إشعار مثبت • المنبه يرنّ حتى لو أُغلق التطبيق 🔒"
                 : "⚠ فعّل إذن «المنبهات والتذكيرات الدقيقة» لضمان الرنين في الموعد";
         }
         return exact
             ? "Pinned notification - the alarm rings even if the app is closed 🔒"
             : "⚠ Allow \"Alarms & reminders\" so the alarm rings exactly on time";
+    }
+
+    public static String snoozedBody(AlarmStore.Config cfg, long until) {
+        return isAr(cfg.lang)
+            ? "غفوة — يعود الرنين الساعة " + hhmm(until)
+            : "Snoozed — ringing again at " + hhmm(until);
     }
 
     // ------------------------------------------------------------------

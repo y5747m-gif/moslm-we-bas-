@@ -1,15 +1,22 @@
-// HatSally - هتصلي يعني هتصلي - Service Worker v10 (reliable native alarm engine)
+// HatSally - هتصلي يعني هتصلي - Service Worker v12
 // Features: Auto update, browser-only best-effort reminders, offline face models
 importScripts("/alarm-engine-config.js");
-const CACHE_NAME = "hatsally-v11-native-engine-v3";
-const APP_VERSION = "5.3.1-native-engine-v3";
+const CACHE_NAME = "hatsally-v12-5.4.0";
+const APP_VERSION = "5.4.0";
 const PRECACHE_URLS = [
   "/",
-  "/icons/icon-192.png",
   "/icons/icon-192x192.png",
-  "/icons/icon-512.png",
   "/icons/icon-512x512.png",
   "/manifest.webmanifest",
+  // الخطوط وأمثلة التحقق وفهارس القرآن والأربعين: تعمل بدون إنترنت
+  "/fonts/cairo-arabic.woff2",
+  "/fonts/cairo-latin.woff2",
+  "/fonts/amiri-quran.woff2",
+  "/verify/water.webp",
+  "/verify/prayer.webp",
+  "/verify/face.webp",
+  "/data/quran/surahs.json",
+  "/data/nawawi.json",
   "/alarm-engine-config.js",
   // نماذج كشف الوجه - تعمل بدون إنترنت بعد أول تحميل
   "/models/tiny_face_detector_model-weights_manifest.json",
@@ -41,7 +48,9 @@ function openDB() {
 }
 
 function saveAlarmToDB(alarmData) {
-  return openDB().then(db => {
+  // مزامنة تلقائية (تعديل الإعدادات) لا تمسح علامة «رنّ اليوم»
+  const previous = alarmData.keepLastFired ? getAlarmFromDB().catch(() => null) : Promise.resolve(null);
+  return previous.then(before => openDB().then(db => {
     return new Promise((resolve, reject) => {
       const tx = db.transaction(STORE_ALARMS, "readwrite");
       const store = tx.objectStore(STORE_ALARMS);
@@ -54,9 +63,9 @@ function saveAlarmToDB(alarmData) {
         duration: alarmData.duration || 'forever',
         startDate: alarmData.startDate || new Date().toISOString(),
         active: true,
-        stage: "idle",
+        stage: (before && before.stage) || "idle",
         // مفتاح آخر يوم رنّ فيه "yyyy-mm-dd" (يمنع التكرار ويسمح باللحاق)
-        lastFiredKey: null,
+        lastFiredKey: (before && before.lastFiredKey) || null,
         createdAt: new Date().toISOString(),
         version: APP_VERSION
       };
@@ -64,7 +73,7 @@ function saveAlarmToDB(alarmData) {
       tx.oncomplete = () => resolve(data);
       tx.onerror = () => reject(tx.error);
     });
-  });
+  }));
 }
 
 function getAlarmFromDB() {
@@ -120,11 +129,11 @@ function getPersistentNotificationOptions(name, stage, lang) {
     body = isAr ? `حان وقت الفجر يا ${name}! قم للصلاة - لن يتوقف إلا بالتصوير! 🔒` : `Fajr time ${name}! Won't stop until photos! 🔒`;
   } else if (stage === "annoying") {
     title = isAr ? `🔔 قم حالاً يا ${name}!` : `🔔 Get up now ${name}!`;
-    body = isAr ? `جرس مزعج! استيقظ يا ${name}! لا يمكن إغلاقه! 🔒` : `Annoying alarm! Wake up ${name}! Cannot close! 🔒`;
+    body = isAr ? `جرس مزعج! استيقظ يا ${name}! 🔒` : `Annoying alarm! Wake up ${name}! 🔒`;
     vibrate = [500,200,500,200,1000,200,500];
   } else if (stage === "extreme") {
     title = isAr ? `🚨🚨 استيقظ الآن يا ${name}!!` : `🚨🚨 Wake NOW ${name}!!`;
-    body = isAr ? `كابوس لا يحتمل! قم يا ${name}! صور الوضوء لإيقافه! 🔒 لا يمكن إغلاقه!` : `Unbearable nightmare! Get up ${name}! Photo verification only! 🔒 Cannot close!`;
+    body = isAr ? `كابوس لا يحتمل! قم يا ${name}! صور الوضوء لإيقافه! 🔒` : `Unbearable nightmare! Get up ${name}! Photo verification only! 🔒`;
     vibrate = [300,100,300,100,300,100,1000];
   } else if (stage === "verification") {
     title = isAr ? `📷 يا ${name} صور الآن!` : `📷 ${name} photograph now!`;
@@ -314,8 +323,8 @@ function showGuardNotification(alarm, nextRing) {
     : (isAr ? "لا موعد مجدول" : "not scheduled");
   const title = isAr ? "🛡 حارس منبه هتصلي يعمل" : "🛡 HatSally alarm guard is on";
   const body = isAr
-    ? `الرنين القادم: ${when} - إشعار مثبت يعمل حتى بعد إغلاق الصفحة 🔒`
-    : `Next ring: ${when} - pinned guard, works even after the page is closed 🔒`;
+    ? `الرنين القادم: ${when} — أبقِ الصفحة مفتوحة ليرنّ بالصوت`
+    : `Next ring: ${when} — keep the page open so it can sound`;
   return self.registration.getNotifications({ tag: GUARD_TAG }).then(existing => {
     // لا نعيد النشر لو النص لم يتغير (حتى لا يظل الإشعار يقفز للأعلى)
     if (existing.length && existing[0].body === body) return null;
@@ -384,8 +393,10 @@ self.addEventListener("install", (event) => {
 
 self.addEventListener("activate", (event) => {
   console.log(`[SW ${APP_VERSION}] Activating - Auto update for all users...`);
+  let isUpdate = false;
   event.waitUntil(
     caches.keys().then((cacheNames) => {
+      isUpdate = cacheNames.some((name) => name.startsWith("hatsally") && name !== CACHE_NAME);
       return Promise.all(
         cacheNames.map((cacheName) => {
           if (cacheName !== CACHE_NAME) {
@@ -399,9 +410,11 @@ self.addEventListener("activate", (event) => {
       return self.clients.claim();
     }).then(() => {
       startPeriodicCheck();
+      if (!isUpdate) return null;
       // Notify all clients about the update - this is key for auto-update message
       return notifyAllClientsAboutUpdate();
     }).then(() => {
+      if (!isUpdate) return null;
       // Show update notification even if app closed (if permission granted)
       return self.registration.getNotifications({ tag: "hatsally-update" }).then(existing => {
         existing.forEach(n => n.close());
@@ -409,8 +422,8 @@ self.addEventListener("activate", (event) => {
         // Check if we should show update notification
         // We show it always on activation to inform users
         console.log(`[SW ${APP_VERSION}] Showing update notification`);
-        return self.registration.showNotification("🎉 تم تحديث هتصلي! 🔄", {
-          body: "التطبيق تم تحديثه تلقائياً إلى الإصدار الجديد مع صوت رجل محسن وذكاء اصطناعي أفضل! افتح التطبيق الآن.",
+        return self.registration.showNotification("🎉 تم تحديث هتصلي", {
+          body: "وصل الإصدار " + APP_VERSION + ": القرآن الكريم، والأربعون النووية، ومنبه لا يصمت.",
           icon: "/icons/icon-192x192.png",
           badge: "/icons/icon-192x192.png",
           tag: "hatsally-update",
@@ -425,6 +438,7 @@ self.addEventListener("activate", (event) => {
       });
     }).then(() => {
       // Also try to broadcast to all clients again after a short delay to ensure delivery
+      if (!isUpdate) return null;
       return new Promise(resolve => setTimeout(resolve, 1000)).then(() => notifyAllClientsAboutUpdate());
     })
   );
@@ -435,6 +449,8 @@ self.addEventListener("fetch", (event) => {
   const url = new URL(request.url);
 
   if (request.method !== "GET" || url.protocol === "chrome-extension:") return;
+  // ملف APK ومعلوماته دائماً من الشبكة (لا نسخ قديمة من الكاش)
+  if (url.pathname.startsWith("/downloads/")) return;
 
   // For navigation requests (HTML), always try network first to get latest version - crucial for auto-updates
   if (request.mode === "navigate" || request.destination === "document") {
@@ -474,7 +490,7 @@ self.addEventListener("fetch", (event) => {
         return networkResponse;
       }).catch(() => {
         if (request.destination === "image") {
-          return caches.match("/icons/icon-192.png");
+          return caches.match("/icons/icon-192x192.png");
         }
       });
     })
@@ -487,7 +503,7 @@ self.addEventListener("push", (event) => {
   if (data.type === "APP_UPDATE") {
     const title = data.title || "🎉 تم تحديث هتصلي! 🔄";
     const options = {
-      body: data.body || `الإصدار الجديد ${data.version || APP_VERSION} متاح الآن! صوت رجل محسن وذكاء اصطناعي أفضل.`,
+      body: data.body || `الإصدار الجديد ${data.version || APP_VERSION} متاح الآن.`,
       icon: "/icons/icon-192x192.png",
       badge: "/icons/icon-192x192.png",
       vibrate: [200, 100, 200],
@@ -640,17 +656,17 @@ self.addEventListener("message", (event) => {
   if (!event.data) return;
   
   if (event.data.type === "SET_ALARM") {
-    const { time, name, days, duration, startDate, lang } = event.data;
+    const { time, name, days, duration, startDate, lang, keepLastFired } = event.data;
     console.log(`[SW ${APP_VERSION}] Alarm set for ${time} for ${name}, days:`, days, "duration:", duration);
     event.waitUntil(
-      saveAlarmToDB({ time, name, days, duration, startDate, lang }).then(saved => {
+      saveAlarmToDB({ time, name, days, duration, startDate, lang, keepLastFired }).then(saved => {
         // إشعار الحارس المثبت يظهر فور التسليح (مثل الإشعار الأمامي في APK)
         return showGuardNotification(saved, computeNextRing(saved, new Date()));
       }).then(() => {
         startPeriodicCheck();
-        if (self.registration) {
-          return self.registration.showNotification("✅ تم ضبط منبه هتصلي الدائم 🔒", {
-            body: `سيوقظك المنبه الساعة ${time} يا ${name} - يعمل حتى بعد إغلاق التطبيق وحذف الإشعار! ${days ? days.length+' أيام' : ''} - ${duration==='forever' ? 'دائم' : duration+' يوم'} - الإصدار ${APP_VERSION}`,
+        if (self.registration && !keepLastFired) {
+          return self.registration.showNotification("✅ تم ضبط منبه هتصلي", {
+            body: `منبهك الساعة ${time} يا ${name}. على المتصفح أبقِ الصفحة مفتوحة، أو ثبّت تطبيق أندرويد ليرنّ وهو مغلق.`,
             icon: "/icons/icon-192x192.png",
             badge: "/icons/icon-192x192.png",
             tag: "hatsally-confirmation",
@@ -710,6 +726,19 @@ self.addEventListener("message", (event) => {
         return self.registration.getNotifications({ tag: "hatsally-persistent-alarm" }).then(notifications => {
           notifications.forEach(n => n.close());
         });
+      })
+    );
+  }
+
+  // المصحف كاملاً للقراءة بدون إنترنت (يُطلب عند فتح القارئ)
+  if (event.data.type === "CACHE_QURAN") {
+    event.waitUntil(
+      caches.open(CACHE_NAME).then(async (cache) => {
+        const urls = [];
+        for (let n = 1; n <= 114; n++) urls.push(`/data/quran/ar/${n}.json`, `/data/quran/en/${n}.json`);
+        for (const url of urls) {
+          if (!(await cache.match(url))) await cache.add(url).catch(() => {});
+        }
       })
     );
   }

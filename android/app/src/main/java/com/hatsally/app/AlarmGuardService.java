@@ -39,6 +39,9 @@ public class AlarmGuardService extends Service {
     /** رنين اختياري/يدوي من الواجهة (يعمل حتى لو المنبه غير مسلح) */
     public static final String ACTION_RING_FORCE = "com.hatsally.app.action.RING_FORCE";
     public static final String ACTION_STOP_RING = "com.hatsally.app.action.STOP_RING";
+    /** غفوة من الواجهة: يصمت الرنين حتى يعود عبر AlarmManager */
+    public static final String ACTION_SNOOZE = "com.hatsally.app.action.SNOOZE";
+    public static final String ACTION_RING_SNOOZED = "com.hatsally.app.action.RING_SNOOZED";
     public static final String ACTION_REPOST = "com.hatsally.app.action.REPOST";
     public static final String ACTION_STOP_ALL = "com.hatsally.app.action.STOP_ALL";
 
@@ -52,6 +55,10 @@ public class AlarmGuardService extends Service {
     private static final long TICK_MS = 20000L;
     /** حد أمان: لا يظل الهاتف يصرخ للأبد لو تعذّر التحقق (ساعة كاملة) */
     private static final long MAX_RING_MS = AlarmConstants.MAX_RING_MINUTES * 60L * 1000L;
+    /** بعد حد الأمان: استراحة ثم رنّة دقيقة، حتى 3 ساعات من أول رنين */
+    private static final long REMINDER_MS = 60L * 1000L;
+    private static final long REMINDER_GAP_MS = 5L * 60L * 1000L;
+    private static final long GIVE_UP_MS = 3L * 60L * 60L * 1000L;
     private static final int REQ_DELETE = 4103;
 
     private static volatile boolean instanceRunning = false;
@@ -113,12 +120,16 @@ public class AlarmGuardService extends Service {
             beginRinging(true);
         } else if (ACTION_STOP_RING.equals(action)) {
             stopRinging(true);
+        } else if (ACTION_SNOOZE.equals(action)) {
+            stopRinging(false);
+        } else if (ACTION_RING_SNOOZED.equals(action)) {
+            resumeFromSnooze();
         } else if (AlarmStore.isRinging(this) && AlarmStore.isArmed(this)) {
             // START_STICKY قد يعيد الخدمة بـ intent فارغ بعد قتل العملية.
             // حالة الرنين محفوظة أصلياً، لذلك يجب استئناف الصوت والاهتزاز
             // بدلاً من الاكتفاء بإشعار صامت والموعد التالي.
             Log.w(TAG, "recovering persisted ringing state after service restart");
-            beginRinging(false);
+            resumePersistedRing(System.currentTimeMillis());
         }
 
         // GUARD / REPOST / START_STICKY → تحديث الإشعار المثبت وإعادته إن حُذف
@@ -141,8 +152,8 @@ public class AlarmGuardService extends Service {
         // المستخدم أغلق التطبيق من التطبيقات الأخيرة: الحارس يبقى!
         Log.i(TAG, "task removed - guard keeps working");
         AlarmStore.Config cfg = AlarmStore.load(this);
-        if (cfg.armed || ringer.isRunning()) {
-            AlarmScheduler.scheduleNext(this);
+        if (cfg.armed || ringer.isRunning() || AlarmStore.snoozeUntil(this) > 0L) {
+            if (cfg.armed) AlarmScheduler.scheduleNext(this);
             AlarmScheduler.startGuardService(this, ACTION_GUARD);
         }
         super.onTaskRemoved(rootIntent);
@@ -179,27 +190,29 @@ public class AlarmGuardService extends Service {
         long now = System.currentTimeMillis();
         AlarmStore.Config cfg = AlarmStore.load(this);
 
-        if (!cfg.armed && !ringer.isRunning()) {
+        long snooze = AlarmStore.snoozeUntil(this);
+        if (!cfg.armed && !ringer.isRunning() && snooze <= 0L) {
             stopEverything();
             return;
         }
 
-        if (ringer.isRunning()) {
+        if (snooze > 0L && now > snooze + 5000L && !ringer.isRunning()) {
+            // لم يصل بث الغفوة من AlarmManager: ارنّ الآن
+            resumeFromSnooze();
+        } else if (ringer.isRunning()) {
             // أمان: لو أوقفت الواجهة الرنين من مكان آخر
             if (!AlarmStore.isRinging(this)) {
-                stopRinging(true);
+                stopRinging(AlarmStore.snoozeUntil(this) <= 0L);
             } else {
                 long started = AlarmStore.ringStartedAt(this);
-                if (started > 0L && now - started > MAX_RING_MS) {
-                    Log.w(TAG, "ring safety cap reached - sound stops, verification remains required");
-                    stopRinging(false);
-                }
+                long limit = AlarmStore.isCapped(this) ? REMINDER_MS : MAX_RING_MS;
+                if (started > 0L && now - started >= limit) rest(now);
             }
-        } else {
+        } else if (snooze <= 0L) {
             if (AlarmStore.isRinging(this) && cfg.armed) {
                 // الخدمة/العملية أُعيد إنشاؤها أثناء الرنين؛ لا تسمح بتحول
                 // الحالة المحفوظة إلى إشعار صامت حتى الموعد التالي.
-                beginRinging(false);
+                resumePersistedRing(now);
             } else {
                 // المنبه مسلح ولا يرن: تأكد أن الموعد ما زال مجدولاً في النظام
                 long scheduledAt = AlarmStore.scheduledAt(this);
@@ -254,9 +267,11 @@ public class AlarmGuardService extends Service {
             postGuardNotification(cfg, System.currentTimeMillis());
             return;
         }
+        if (!persistedRinging) AlarmStore.clearRingSession(this); // رنين جديد
         AlarmStore.setRinging(this, true);
         AlarmStore.setVerificationRequired(this, true);
-        if (cfg.armed && !persistedRinging) AlarmStore.markFiredNow(this);
+        // الرنين القسري (تجربة/اختبار) لا يستهلك موعد اليوم الحقيقي
+        if (cfg.armed && !persistedRinging && !force) AlarmStore.markFiredNow(this);
 
         long now = System.currentTimeMillis();
         postRingNotification(cfg, now);
@@ -266,9 +281,45 @@ public class AlarmGuardService extends Service {
         // هما المسار الرسمي والموثوق على Android الحديث.
     }
 
+    /** عودة الرنين بعد غفوة أو استراحة */
+    private void resumeFromSnooze() {
+        if (AlarmStore.snoozeUntil(this) <= 0L) return;
+        AlarmStore.setSnoozeUntil(this, 0L);
+        AlarmStore.setRinging(this, true); // فلا تُعد «نسخة مكررة» لرنين اليوم
+        beginRinging(!AlarmStore.isArmed(this));
+    }
+
+    /** استئناف رنين محفوظ، إلا إن كان قديماً (هاتف أُطفئ أثناء الرنين منذ أيام). */
+    private void resumePersistedRing(long now) {
+        long first = AlarmStore.firstRingAt(this);
+        if (first > 0L && now - first >= GIVE_UP_MS) {
+            AlarmStore.setRinging(this, false);
+            return;
+        }
+        beginRinging(false);
+    }
+
+    /** حد الأمان: استراحة قصيرة ثم يعود الرنين، بدلاً من الصمت النهائي. */
+    private void rest(long now) {
+        long first = AlarmStore.firstRingAt(this);
+        if (first > 0L && now - first >= GIVE_UP_MS) {
+            Log.w(TAG, "still unverified after 3 hours - sound stops, verification stays required");
+            AlarmStore.setCapped(this, false);
+        } else {
+            Log.w(TAG, "ring safety cap reached - short rest, then ringing again");
+            AlarmStore.setCapped(this, true);
+            AlarmScheduler.scheduleSnooze(this, now + REMINDER_GAP_MS);
+        }
+        stopRinging(false);
+    }
+
     private void stopRinging(boolean verificationCompleted) {
         AlarmStore.setRinging(this, false);
-        if (verificationCompleted) AlarmStore.setVerificationRequired(this, false);
+        if (verificationCompleted) {
+            AlarmStore.setVerificationRequired(this, false);
+            AlarmScheduler.cancelSnooze(this);
+            AlarmStore.clearRingSession(this);
+        }
         if (ringer != null) ringer.stop();
         if (nm != null) {
             try {
@@ -278,11 +329,11 @@ public class AlarmGuardService extends Service {
             }
         }
         AlarmStore.Config cfg = AlarmStore.load(this);
-        if (!cfg.armed) {
+        if (!cfg.armed && AlarmStore.snoozeUntil(this) <= 0L) {
             stopEverything();
             return;
         }
-        AlarmScheduler.scheduleNext(this);
+        if (cfg.armed) AlarmScheduler.scheduleNext(this);
         postGuardNotification(cfg, System.currentTimeMillis());
     }
 
@@ -387,9 +438,12 @@ public class AlarmGuardService extends Service {
 
         String title = ringing ? AlarmTexts.ringTitle(cfg) : AlarmTexts.guardTitle(cfg);
         String body;
+        long snooze = AlarmStore.snoozeUntil(this);
         if (ringing) {
             long started = AlarmStore.ringStartedAt(this);
             body = AlarmTexts.ringingSub(cfg, started > 0L ? started : now, now);
+        } else if (snooze > now) {
+            body = AlarmTexts.snoozedBody(cfg, snooze);
         } else {
             body = AlarmTexts.guardBody(cfg, nextFire, now);
         }
@@ -453,7 +507,7 @@ public class AlarmGuardService extends Service {
         } else {
             b = new Notification.Builder(this);
         }
-        b.setSmallIcon(R.mipmap.ic_launcher);
+        b.setSmallIcon(R.drawable.ic_stat_alarm);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
             b.setColor(0xFF10B981);
         }
@@ -503,6 +557,16 @@ public class AlarmGuardService extends Service {
         }
         foregroundStarted = false;
         stopSelf();
+    }
+
+    public static void requestSnooze(Context ctx) {
+        Intent i = new Intent(ctx, AlarmGuardService.class);
+        i.setAction(ACTION_SNOOZE);
+        try {
+            ctx.startService(i);
+        } catch (Throwable t) {
+            AlarmScheduler.startGuardService(ctx, ACTION_SNOOZE);
+        }
     }
 
     /** إيقاف الرنين من أي مكان في التطبيق */

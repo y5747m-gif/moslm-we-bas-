@@ -11,12 +11,6 @@ export const metadata: Metadata = {
     capable: true,
     statusBarStyle: "black-translucent",
     title: "هتصلي",
-    startupImage: [
-      {
-        url: "/icons/icon-512x512.png",
-        media: "(device-width: 320px) and (device-height: 568px) and (-webkit-device-pixel-ratio: 2)",
-      },
-    ],
   },
   formatDetection: {
     telephone: false,
@@ -31,14 +25,9 @@ export const metadata: Metadata = {
   icons: {
     icon: [
       { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-192.png", sizes: "192x192", type: "image/png" },
-      { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
-      { url: "/icons/icon-512.png", sizes: "512x512", type: "image/png" },
-    ],
-    apple: [
-      { url: "/icons/icon-192x192.png", sizes: "192x192", type: "image/png" },
       { url: "/icons/icon-512x512.png", sizes: "512x512", type: "image/png" },
     ],
+    apple: [{ url: "/icons/apple-touch-icon.png", sizes: "180x180", type: "image/png" }],
     shortcut: "/icons/icon-192x192.png",
   },
   other: {
@@ -67,12 +56,7 @@ export default function RootLayout({
   return (
     <html lang="ar" dir="rtl" suppressHydrationWarning>
       <head>
-        <link rel="preconnect" href="https://fonts.googleapis.com" />
-        <link rel="preconnect" href="https://fonts.gstatic.com" crossOrigin="anonymous" />
-        <link href="https://fonts.googleapis.com/css2?family=Cairo:wght@300;400;500;600;700;800&family=Tajawal:wght@300;400;500;700;800&display=swap" rel="stylesheet" />
-        <link rel="apple-touch-icon" href="/icons/icon-192x192.png" />
-        <link rel="apple-touch-icon" sizes="192x192" href="/icons/icon-192x192.png" />
-        <link rel="apple-touch-icon" sizes="512x512" href="/icons/icon-512x512.png" />
+        <link rel="preload" href="/fonts/cairo-arabic.woff2" as="font" type="font/woff2" crossOrigin="anonymous" />
         <meta name="apple-mobile-web-app-capable" content="yes" />
         <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
         <meta name="apple-mobile-web-app-title" content="هتصلي" />
@@ -91,6 +75,8 @@ export default function RootLayout({
                 navigator.serviceWorker.getRegistrations().then(regs => regs.forEach(reg => reg.unregister()));
               }
               if ('serviceWorker' in navigator && !hatsallyNative) {
+                // أول زيارة: تولي الـ SW للصفحة ليس «تحديثاً» فلا نعيد التحميل
+                const hadController = !!navigator.serviceWorker.controller;
                 window.addEventListener('load', () => {
                   navigator.serviceWorker.register('/sw.js', { scope: '/' })
                     .then(reg => {
@@ -124,7 +110,7 @@ export default function RootLayout({
                             // Tell new SW to skip waiting and activate immediately
                             newWorker.postMessage({ type: 'SKIP_WAITING' });
                             // Show update message via custom event
-                            window.dispatchEvent(new CustomEvent('sw-update-found', { detail: { version: '5.3.1' } }));
+                            window.dispatchEvent(new CustomEvent('sw-update-found', { detail: { version: '5.4.0' } }));
                           }
                         });
                       });
@@ -152,8 +138,8 @@ export default function RootLayout({
                     if (Notification.permission === 'granted') {
                       try {
                         new Notification('🎉 تم تحديث هتصلي! 🔄', {
-                          body: 'التطبيق تم تحديثه تلقائياً إلى الإصدار الجديد مع صوت رجل محسن! افتح التطبيق الآن.',
-                          icon: '/icons/icon-192.png',
+                          body: 'وصل إصدار جديد من هتصلي. افتح التطبيق الآن.',
+                          icon: '/icons/icon-192x192.png',
                           tag: 'hatsally-update-page',
                           requireInteraction: false
                         });
@@ -165,7 +151,8 @@ export default function RootLayout({
                 // Listen for controller change - new SW took over, reload to get latest
                 let refreshing = false;
                 navigator.serviceWorker.addEventListener('controllerchange', () => {
-                  if (!refreshing) {
+                  // لا نعيد التحميل أثناء منبه يرن أو غفوة
+                  if (hadController && !refreshing && !localStorage.getItem('hatsally-session')) {
                     refreshing = true;
                     console.log('🔄 SW controller changed - New version activated! Reloading for all users...');
                     // Store that we are updating
@@ -187,27 +174,13 @@ export default function RootLayout({
                     console.log('✅ App just auto-updated for user!');
                     setTimeout(() => {
                       localStorage.removeItem('hatsally-just-updated');
-                      window.dispatchEvent(new CustomEvent('app-just-updated', { detail: { version: '5.3.1' } }));
+                      window.dispatchEvent(new CustomEvent('app-just-updated', { detail: { version: '5.4.0' } }));
                     }, 1000);
                   } else {
                     localStorage.removeItem('hatsally-just-updated');
                   }
                 }
               }
-              // Prevent zoom on double tap for app-like feel
-              document.addEventListener('touchstart', function (event) {
-                if (event.touches.length > 1) {
-                  event.preventDefault();
-                }
-              }, { passive: false });
-              let lastTouchEnd = 0;
-              document.addEventListener('touchend', function (event) {
-                const now = Date.now();
-                if (now - lastTouchEnd <= 300) {
-                  event.preventDefault();
-                }
-                lastTouchEnd = now;
-              }, false);
               // Detect standalone mode
               if (window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone) {
                 console.log('📱 Running in standalone PWA mode - هتصلي مثبت كتطبيق أصلي');

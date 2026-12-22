@@ -33,8 +33,15 @@ public class BootReceiver extends BroadcastReceiver {
             }
 
             long now = System.currentTimeMillis();
+            long snooze = AlarmStore.snoozeUntil(context);
             long due = AlarmScheduler.dueRingMillis(cfg, now);
-            if (due > 0L) {
+            if (snooze > now) {
+                // غفوة قطعتها إعادة التشغيل: أعد جدولتها
+                AlarmScheduler.scheduleSnooze(context, snooze);
+                AlarmScheduler.startGuardService(context, AlarmGuardService.ACTION_GUARD);
+            } else if (snooze > 0L && now - snooze <= cfg.graceMinutes * 60000L) {
+                AlarmScheduler.startGuardService(context, AlarmGuardService.ACTION_RING_SNOOZED);
+            } else if (due > 0L) {
                 // فات الموعد ضمن المهلة (إعادة تشغيل/تغيير وقت) → اللحاق فوراً
                 Log.i(TAG, "catch-up ring after " + action);
                 // الخدمة وحدها تثبت lastFired بعد نجاح بدء الصوت.

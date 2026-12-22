@@ -274,6 +274,17 @@ export async function startNativeRinging(): Promise<void> {
   }
 }
 
+/** غفوة أصلية: يصمت الرنين ويعود تلقائياً حتى لو أُغلق التطبيق */
+export async function snoozeNativeAlarm(seconds: number): Promise<void> {
+  if (!isNativeApp()) return;
+  if (!(await nativeEngineAvailable())) return;
+  try {
+    await AlarmPower.snooze({ seconds });
+  } catch (e) {
+    console.warn("[Native] snooze failed:", e);
+  }
+}
+
 /** إيقاف الرنين الأصلي (بعد اكتمال التحقق بالتصوير) */
 export async function stopNativeRinging(): Promise<void> {
   if (!isNativeApp()) return;
@@ -352,7 +363,7 @@ async function scheduleViaLocalNotifications(opts: ScheduleAlarmOptions): Promis
         repeats: true,
         allowWhileIdle: true,
       },
-      smallIcon: "ic_launcher",
+      smallIcon: "ic_stat_alarm",
       largeIcon: "ic_launcher",
       ongoing: true,
       autoCancel: false,
@@ -412,7 +423,7 @@ export async function notifyNative(
           title,
           body,
           schedule: { at: new Date(Date.now() + 500), allowWhileIdle: true },
-          smallIcon: "ic_launcher",
+          smallIcon: "ic_stat_alarm",
           largeIcon: "ic_launcher",
           extra: { type: "instant" },
         },

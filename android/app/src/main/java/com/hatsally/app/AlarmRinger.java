@@ -38,6 +38,8 @@ public final class AlarmRinger {
 
     /** كل 15 ثانية: إعادة تأمين القفل + نداء جديد (طوال الرنين) */
     private static final long LOOP_MS = 15000L;
+    /** كل 3 ثوانٍ: لا يُخفَض الصوت ولا يتوقف المشغّل */
+    private static final long GUARD_MS = 3000L;
     /** أقصى مدة للقفل الواحد (يُجدَّد داخل الحلقة) */
     private static final long SCREEN_LOCK_MS = 120000L;
     private static final long CPU_LOCK_MS = 60 * 60 * 1000L;
@@ -71,6 +73,23 @@ public final class AlarmRinger {
                 speak();
                 if (fallbackTone != null) playFallbackTone();
                 handler.postDelayed(this, LOOP_MS);
+            }
+        };
+
+    private final Runnable volumeGuard =
+        new Runnable() {
+            @Override
+            public void run() {
+                if (!running) return;
+                maxVolume(); // يعيد الأقصى إن خفّضه أحد (لا يغيّر القيمة المحفوظة)
+                if (player != null) {
+                    try {
+                        if (!player.isPlaying()) player.start();
+                    } catch (Throwable t) {
+                        restartSound();
+                    }
+                }
+                handler.postDelayed(this, GUARD_MS);
             }
         };
 
@@ -110,6 +129,8 @@ public final class AlarmRinger {
         keepAwake();
         handler.removeCallbacks(loop);
         handler.postDelayed(loop, LOOP_MS);
+        handler.removeCallbacks(volumeGuard);
+        handler.postDelayed(volumeGuard, GUARD_MS);
         return true;
     }
 
@@ -119,6 +140,7 @@ public final class AlarmRinger {
         running = false;
         Log.i(TAG, "stop ringing");
         handler.removeCallbacks(loop);
+        handler.removeCallbacks(volumeGuard);
 
         if (player != null) {
             try {
@@ -183,6 +205,14 @@ public final class AlarmRinger {
                         .build()
                 );
                 mp.setLooping(true);
+                mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
+                // عطل في المشغّل أثناء الرنين؟ أعد تشغيل الصوت
+                mp.setOnErrorListener(
+                    (broken, what, extra) -> {
+                        handler.postDelayed(this::restartSound, 500L);
+                        return true;
+                    }
+                );
                 mp.prepare();
                 mp.start();
                 player = mp;
@@ -219,6 +249,19 @@ public final class AlarmRinger {
         if (fallbackTone != null) return true;
         if (player == null) return startToneGenerator();
         return true;
+    }
+
+    private synchronized void restartSound() {
+        if (!running) return;
+        if (player != null) {
+            try {
+                player.release();
+            } catch (Throwable ignored) {
+                // لا شيء
+            }
+            player = null;
+        }
+        startSound();
     }
 
     private android.media.ToneGenerator toneGen;

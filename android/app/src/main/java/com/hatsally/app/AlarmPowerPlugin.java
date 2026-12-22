@@ -110,8 +110,10 @@ public class AlarmPowerPlugin extends Plugin {
         try {
             Context ctx = getContext();
             AlarmScheduler.cancel(ctx);
+            AlarmScheduler.cancelSnooze(ctx);
             AlarmStore.disarm(ctx);
             AlarmStore.setRinging(ctx, false);
+            AlarmStore.clearRingSession(ctx);
             AlarmScheduler.stopGuardService(ctx);
             call.resolve(buildState(ctx));
         } catch (Throwable t) {
@@ -164,6 +166,8 @@ public class AlarmPowerPlugin extends Plugin {
         try {
             Context ctx = getContext();
             // لا نغيّر تسليح المستخدم: الرنين اليدوي/الاختباري يعمل مستقلاً
+            AlarmScheduler.cancelSnooze(ctx);
+            AlarmStore.setCapped(ctx, false);
             AlarmStore.setRinging(ctx, true);
             AlarmScheduler.startGuardService(ctx, AlarmGuardService.ACTION_RING_FORCE);
             call.resolve(buildState(ctx));
@@ -177,12 +181,31 @@ public class AlarmPowerPlugin extends Plugin {
     public void stopRinging(PluginCall call) {
         try {
             Context ctx = getContext();
+            AlarmScheduler.cancelSnooze(ctx);
             AlarmStore.setRinging(ctx, false);
+            AlarmStore.setVerificationRequired(ctx, false);
+            AlarmStore.clearRingSession(ctx);
             AlarmGuardService.requestStopRinging(ctx);
             AlarmScheduler.scheduleNext(ctx);
             call.resolve(buildState(ctx));
         } catch (Throwable t) {
             call.reject("stopRinging failed: " + t.getMessage());
+        }
+    }
+
+    /** غفوة: يصمت الرنين الآن ويعود عبر AlarmManager حتى لو أُغلق التطبيق. */
+    @PluginMethod
+    public void snooze(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            int seconds = Math.max(5, Math.min(900, readInt(call, "seconds", 300)));
+            // الترتيب مهم: سجّل الغفوة قبل إيقاف الرنين حتى لا يُعد اكتمالاً
+            AlarmScheduler.scheduleSnooze(ctx, System.currentTimeMillis() + seconds * 1000L);
+            AlarmStore.setRinging(ctx, false);
+            AlarmGuardService.requestSnooze(ctx);
+            call.resolve(buildState(ctx));
+        } catch (Throwable t) {
+            call.reject("snooze failed: " + t.getMessage());
         }
     }
 
@@ -495,6 +518,7 @@ public class AlarmPowerPlugin extends Plugin {
         ret.put("lastFiredKey", cfg.lastFiredKey == null ? "" : cfg.lastFiredKey);
         ret.put("lastMissedKey", cfg.lastMissedKey == null ? "" : cfg.lastMissedKey);
         ret.put("verificationRequired", AlarmStore.isVerificationRequired(ctx));
+        ret.put("snoozeUntil", AlarmStore.snoozeUntil(ctx));
         ret.put("scheduleStatus", AlarmStore.scheduleStatus(ctx));
         ret.put("graceMinutes", AlarmConstants.DEFAULT_GRACE_MINUTES);
         ret.put("nextFireAt", next);

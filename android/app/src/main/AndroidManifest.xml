@@ -50,6 +50,7 @@
             android:name=".AlarmGuardService"
             android:enabled="true"
             android:exported="false"
+            android:directBootAware="true"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -61,14 +62,18 @@
         <receiver
             android:name=".AlarmReceiver"
             android:enabled="true"
+            android:directBootAware="true"
             android:exported="false" />
 
         <!-- إعادة البناء بعد الإقلاع / تغيير الوقت / تحديث التطبيق / إذن المنبه الدقيق -->
         <receiver
             android:name=".BootReceiver"
             android:enabled="true"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <!-- بعد إعادة التشغيل وقبل فتح القفل -->
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />

@@ -20,7 +20,6 @@ import {
   Play,
   RotateCcw,
   MapPin,
-  Star,
   Timer,
   Vibrate,
   User,
@@ -44,7 +43,22 @@ import { decideAlarm, computeNextRing, getTodayKey } from "../lib/schedule";
 import { checkCritical, enforceRinging, relaxAfterRinging, openNativeAppOr } from "../lib/permissions";
 import PermissionsPanel from "./components/PermissionsPanel";
 import DhikrPanel from "./components/DhikrPanel";
+import QuranReader from "./components/QuranReader";
+import NawawiReader from "./components/NawawiReader";
+import { NewYearOpening, SeasonSection } from "./components/Season";
+import AlarmOverlay, { type OverlayStage } from "./components/AlarmOverlay";
+import { Siren, VIBRATION, type SirenLevel } from "../lib/alarmSound";
+import {
+  SESSION_KEY,
+  MAX_SNOOZES,
+  stageForElapsed,
+  snoozeDurationMs,
+  parseSession,
+  resumeSession,
+  type AlarmSession,
+} from "../lib/alarmSession";
 import QRCode from "react-qr-code";
+import { VERSES } from "../lib/sacredTexts";
 import type { VisionCheck } from "../lib/vision";
 import {
   isNativeApp as checkNativeApp,
@@ -54,6 +68,8 @@ import {
   stopNativeSpeech,
   scheduleNativeAlarm,
   cancelNativeAlarm,
+  snoozeNativeAlarm,
+  startNativeRinging,
   syncNativeAlarm,
   getNativeAlarmState,
   testNativeRing,
@@ -63,11 +79,16 @@ import {
   guardBackButtonWhileRinging,
   onNativeAlarmTap,
   getApkInfo,
+  APK_RELEASE_URL,
   type ApkInfo,
   type NativeAlarmState,
 } from "../lib/native";
 
-type AlarmStage = "idle" | "ringing" | "annoying" | "extreme" | "verification" | "completed";
+type AlarmStage = "idle" | "ringing" | "annoying" | "extreme" | "snoozed" | "verification" | "completed";
+
+const isRingingStage = (s: AlarmStage) => s === "ringing" || s === "annoying" || s === "extreme";
+/** يمكن أن يبدأ منبه جديد (حتى لو بقيت شاشة النجاح مفتوحة من أمس) */
+const canStartRing = (s: AlarmStage) => s === "idle" || s === "completed";
 type VerificationId = "water" | "prayer" | "face";
 type Language = "ar" | "en";
 type Theme = "light" | "dark";
@@ -81,37 +102,66 @@ interface VerificationTask {
   image: string | null;
 }
 
+/** يحفظ إعدادات المنبه التي يقرأها فحص المتصفح. */
+function saveAlarmSettings(name: string, time: string, days: number[], duration: number | "forever") {
+  try {
+    localStorage.setItem("hatsally-user-name", name);
+    localStorage.setItem("hatsally-alarm-time", time);
+    localStorage.setItem("hatsally-alarm-days", JSON.stringify(days));
+    localStorage.setItem("hatsally-alarm-duration", String(duration));
+  } catch {}
+}
+
+function readSavedAlarm() {
+  const read = (key: string) => {
+    try { return localStorage.getItem(key); } catch { return null; }
+  };
+  let days = [0, 1, 2, 3, 4, 5, 6];
+  try {
+    const saved = JSON.parse(read("hatsally-alarm-days") || "null");
+    if (Array.isArray(saved)) days = saved;
+  } catch {}
+  const duration = read("hatsally-alarm-duration");
+  return {
+    time: read("hatsally-alarm-time") || "05:00",
+    days,
+    startDate: read("hatsally-alarm-start-date"),
+    durationDays: !duration || duration === "forever" ? ("forever" as const) : parseInt(duration, 10),
+    lastFiredKey: read("hatsally-last-fired"),
+  };
+}
+
 const translations = {
   ar: {
     appName: "هتصلي يعني هتصلي",
     appNameShort: "هتصلي",
     appSub: "منبه الفجر الذكي",
-    tagline: "منبه الفجر الذكي الأول من نوعه",
+    tagline: "منبه الفجر الذي لا يتركك حتى تقوم",
     taglineInstalled: "مثبت على هاتفك ويعمل بدون إنترنت",
     taglineReady: "قابل للتثبيت على الهاتف - يعمل بدون إنترنت",
     heroTitle1: "منبه يثبت على هاتفك",
     heroTitle2: "ولا يتركك حتى تصلي",
-    heroDesc: "حمّل التطبيق بضغطة واحدة، يثبت كتطبيق أصلي على هاتفك، يناديك باسمك، يتصاعد بالإزعاج، ويعمل حتى لو كان الهاتف صامت أو بدون إنترنت.",
+    heroDesc: "يناديك باسمك ويشتد صوته حتى تصوّر صنبور المياه والمصلاة ووجهك. تطبيق أندرويد يرنّ وهو مغلق وحتى في الوضع الصامت، ونسخة المتصفح تعمل ما دامت الصفحة مفتوحة.",
     duaSentence: "تم تصميم هذا البرنامج لإيقاظك لصلاة الفجر وجميع الصلوات فلا تنسانا من صالح دعائكم 🤍",
     feature1: "يثبت كتطبيق أصلي",
     feature2: "يعمل بدون نت",
-    feature3: "ينبه حتى لو مغلق",
+    feature3: "أندرويد: يرنّ وهو مغلق",
     featureName: "يناديك باسمك",
     featureEscalate: "تصعيد مزعج تدريجي",
     featureCamera: "تحقق بالتصوير",
     tryNow: "جرّب المنبه الآن",
     downloadPhone: "حمّل على هاتفك",
     installNow: "ثبّت المنبه على هاتفك الآن",
-    installedBadge: "مثبت على هاتفك ✓ المنبه يعمل الآن حتى بدون إنترنت",
+    installedBadge: "مثبت على هاتفك ✓ يعمل بدون إنترنت",
     installedShort: "مثبت ✓",
     installedOnPhone: "مثبت على الهاتف",
     readyToInstall: "جاهز للتثبيت",
     installBannerTitle: "ثبت منبه هتصلي على هاتفك الآن 📲",
-    installBannerDesc: "يعمل بدون إنترنت وينبهك حتى لو المتصفح مغلق",
+    installBannerDesc: "تطبيق أندرويد يرنّ حتى لو أُغلق أو كان الهاتف صامتاً",
     installBtn: "ثبّت الآن",
     howItWorks: "كيف يعمل",
     step1Title: "ثبّت بضغطة واحدة",
-    step1Desc: "اضغط زر التثبيت، سيظهر لك إشعار تثبيت التطبيق كأي تطبيق أصلي من متجر التطبيقات",
+    step1Desc: "على أندرويد حمّل ملف APK وثبّته، أو أضف الموقع إلى الشاشة الرئيسية من قائمة المتصفح",
     step1Time: "تثبيت فوري",
     step2Title: "يناديك باسمك ثم يزعجك",
     step2Desc: "يبدأ بنداء لطيف باسمك، بعد 5 دقائق جرس مزعج، بعد 10 دقائق كابوس لا يحتمل حتى تستيقظ",
@@ -120,7 +170,7 @@ const translations = {
     step3Desc: "لن يتوقف حتى تصور صنبور المياه والمصلاة ووجهك وعيناك مفتوحتان لإثبات أنك مستيقظ",
     step3Time: "تحقق إجباري",
     demoTitle: "اضبط اسمك وثبّت المنبه الآن",
-    demoDesc: "أدخل اسمك ووقت المنبه، ثم اضغط تثبيت - سيصبح تطبيق أصلي على هاتفك يعمل بدون إنترنت",
+    demoDesc: "أدخل اسمك ووقت الصلاة ثم اضبط المنبه، أو جرّب الرنين الآن",
     settings: "إعدادات المنبه",
     fastMode: "وضع التجربة السريعة",
     maleVoice: "صوت رجل 👨",
@@ -218,7 +268,7 @@ const translations = {
     neverStops: "لن يتوقف حتى تثبت أنك مستيقظ حقاً",
     neverStopsDesc: 'بعد أن تضغط "أنا مستيقظ"، سيطلب منك التطبيق تصوير ثلاث أشياء للتأكد أنك قمت من السرير وتوضأت',
     waterStepTitle: "صنبور المياه",
-    waterStepDesc: "صوّر صنبور المياه في الحمام لإثبات أنك قمت وتوضأت. لن يقبل صورة قديمة، يجب أن تكون مباشرة من الكاميرا.",
+    waterStepDesc: "صوّر صنبور المياه في الحمام لإثبات أنك قمت وتوضأت. التصوير يكون بالكاميرا مباشرة.",
     prayerStepTitle: "المصلاة / سجادة الصلاة",
     prayerStepDesc: "صوّر مكان صلاتك أو سجادة الصلاة. هذا يثبت أنك ذهبت لمكان الصلاة ومستعد للصلاة.",
     faceStepTitle: "وجهك وعيناك مفتوحتان",
@@ -226,23 +276,23 @@ const translations = {
     step1: "الخطوة 1",
     step2: "الخطوة 2",
     step3: "الخطوة 3",
-    directOnly: "تصوير مباشر فقط - لا يقبل صور المعرض",
+    directOnly: "صوّر مباشرة بالكاميرا",
     downloadSectionTitle: "ثبّت المنبه على هاتفك",
     downloadSectionInstalledTitle: "المنبه مثبت ويعمل!",
     downloadSectionSub: "بضغطة واحدة يصبح تطبيق",
     downloadSectionInstalledSub: "يعمل حتى بدون إنترنت",
-    downloadSectionDesc: "اضغط زر التثبيت، سيظهر إشعار تثبيت التطبيق. بعد التثبيت، ستجد أيقونة هتصلي على شاشتك الرئيسية، يعمل حتى لو كان الهاتف صامت وبدون إنترنت.",
-    downloadSectionInstalledDesc: "ممتاز! المنبه الآن مثبت على هاتفك كتطبيق أصلي. سيوقظك حتى لو كان المتصفح مغلق أو بدون إنترنت.",
+    downloadSectionDesc: "للرنين والتطبيق مغلق أو الهاتف صامت ثبّت تطبيق أندرويد (APK). أما تثبيت المتصفح فيعمل بدون إنترنت ما دام التطبيق مفتوحاً.",
+    downloadSectionInstalledDesc: "المنبه الآن على هاتفك. في نسخة المتصفح أبقِ التطبيق مفتوحاً ليلاً، وتطبيق أندرويد (APK) يرنّ حتى لو أُغلق.",
     installNowBtn: "ثبّت الآن على هاتفك",
     installedBtn: "مثبت على الهاتف ✓",
     manageAlarm: "إدارة المنبه",
     installOptions: "خيارات التثبيت",
-    lightOnly: "12 MB فقط",
-    veryLight: "خفيف جداً",
+    lightOnly: "تطبيق خفيف",
+    veryLight: "بلا إعلانات ولا حسابات",
     offline: "بدون إنترنت",
     worksOffline: "يعمل offline",
-    evenClosed: "حتى لو مغلق",
-    alwaysNotify: "ينبه دائماً",
+    evenClosed: "أندرويد",
+    alwaysNotify: "يرنّ وهو مغلق",
     scanToDownload: "امسح للتحميل",
     openAppBtn: "افتح التطبيق إن كان مثبتاً",
     permTitle: "أذونات المنبه",
@@ -263,7 +313,7 @@ const translations = {
     perm_dndDesc: "للرنين بأقصى صوت حتى في الوضع الصامت (مستحسن)",
     guardTitle: "🛡 الحارس الأصلي يعمل - المنبه لا يموت",
     guardTitleOff: "🛡 الحارس متوقف - اضبط المنبه ليبدأ",
-    guardPinned: "📌 إشعار مثبت في شريط الإشعارات لا يمكن إزالته (يعود فوراً لو مسحته)",
+    guardPinned: "📌 إشعار مثبت في شريط الإشعارات (يعود إن مسحته)",
     guardPinnedOff: "📌 الإشعار المثبت غير مفعّل الآن",
     guardSystemAlarm: "⏰ موعد مسجّل داخل نظام أندرويد (AlarmManager)",
     guardNoSystemAlarm: "⏰ لا يوجد موعد مسجّل في النظام - اضغط «اضبط المنبه» مرة أخرى",
@@ -282,7 +332,7 @@ const translations = {
     permWizardLater: "لاحقاً",
     permWizardActivate: "تم - فعّل المنبه",
     footerMade: "يثبت كتطبيق أصلي - يعمل بدون إنترنت",
-    footerRights: "© 2025 هتصلي يعني هتصلي",
+    footerRights: "© 2026 هتصلي يعني هتصلي",
     footerWorld: "صُنع للمسلمين حول العالم",
     footerInstalled: "مثبت على هاتفك",
     footerPhones: "مثبت على أكثر من 2000 هاتف",
@@ -296,9 +346,9 @@ const translations = {
     findIcon: "ابحث عن أيقونة هتصلي",
     onHomeScreen: "على الشاشة الرئيسية لهاتفك",
     worksWithoutNet: "يعمل بدون إنترنت",
-    alarmWorksOffline: "المنبه سيعمل حتى لو بدون نت",
-    notifyEvenClosed: "ينبه حتى لو مغلق",
-    notifyDesc: "سيصلك إشعار حتى لو المتصفح مغلق",
+    alarmWorksOffline: "المنبه يعمل بدون إنترنت",
+    notifyEvenClosed: "تطبيق أندرويد",
+    notifyDesc: "يرنّ حتى لو أُغلق التطبيق أو أُعيد تشغيل الهاتف",
     excellentOpen: "ممتاز - افتح التطبيق",
     installAsPWA: "ثبّت كتطبيق أصلي (PWA)",
     recommended: "موصى به ✓",
@@ -308,7 +358,7 @@ const translations = {
     androidDesc: 'القائمة ⋮ ثم "تثبيت التطبيق" أو "Add to Home Screen"',
     iphone: "آيفون",
     iphoneDesc: 'زر المشاركة ⎙ ثم "إضافة إلى الشاشة الرئيسية"',
-    safe: "آمن 100% - لا يجمع بياناتك - يعمل بدون نت",
+    safe: "بلا حسابات ولا إعلانات — صور التحقق تُفحص على جهازك",
     installingProgress: "جاري تثبيت المنبه على هاتفك...",
     willAppearSoon: "سيظهر كتطبيق أصلي على الشاشة الرئيسية خلال ثوان",
     alarmDaysTitle: "أيام التكرار 📅",
@@ -325,13 +375,13 @@ const translations = {
     daysLabel: "يوم",
     daysLabelPlural: "أيام",
     alarmWillWorkFor: "سيعمل المنبه لمدة",
-    alarmPersistentTitle: "منبه لا يمكن إغلاقه 🔒",
-    alarmPersistentDesc: "يعمل حتى بعد إغلاق التطبيق وحذف الإشعار - لا يتوقف إلا بالتصوير",
-    cannotClose: "لا يمكن إغلاقه!",
-    hardToCloseTitle: "إغلاق شبه مستحيل 🔒",
-    hardToCloseDesc: "هذا المنبه مصمم ليكون صعب الإغلاق جداً - لن يتوقف إلا بعد تصوير الثلاث أشياء بالذكاء الاصطناعي",
-    notificationWillReturn: "حتى لو حذفت الإشعار سيعود!",
-    snoozeLimited: "غفوة واحدة فقط (10 ثواني)",
+    alarmPersistentTitle: "لا يتوقف إلا بالتصوير 🔒",
+    alarmPersistentDesc: "على أندرويد يرنّ حتى بعد إغلاق التطبيق. في المتصفح أبقِ الصفحة مفتوحة.",
+    cannotClose: "بالتصوير فقط",
+    hardToCloseTitle: "لا يوجد زر إيقاف 🔒",
+    hardToCloseDesc: "يتوقف فقط بعد تصوير صنبور المياه والمصلاة ووجهك",
+    notificationWillReturn: "إن مسحت الإشعار يعود",
+    snoozeLimited: "غفوة واحدة فقط (٥ دقائق)",
     snoozeUsed: "تم استخدام الغفوة - لن يتوقف الآن!",
     holdToSnooze: "اضغط مطولاً 3 ثواني للغفوة",
     days: {
@@ -360,14 +410,14 @@ const translations = {
     persistentAlarm: "منبه دائم",
     appUpdated: "تم تحديث التطبيق! 🎉",
     appUpdatedDesc: "التطبيق تم تحديثه تلقائياً إلى الإصدار الجديد",
-    appUpdatedDetail: "صوت رجل محسن وذكاء اصطناعي أفضل وميزة التحديث التلقائي لجميع المستخدمين",
+    appUpdatedDetail: "وصل الإصدار الجديد",
     refreshNow: "تحديث الآن",
     updating: "جاري التحديث...",
     newVersion: "إصدار جديد",
     autoUpdate: "تحديث تلقائي",
     autoUpdateDesc: "التحديثات تصل لجميع المستخدمين تلقائياً",
-    maleVoiceImproved: "صوت رجل محسن 👨",
-    maleVoiceImprovedDesc: "صوت رجل عميق وواضح جداً - نبرة منخفضة",
+    maleVoiceImproved: "صوت رجل 👨",
+    maleVoiceImprovedDesc: "يناديك باسمك حتى تقوم",
     language: "اللغة",
     theme: "المظهر",
     light: "فاتح",
@@ -376,9 +426,9 @@ const translations = {
     apkOptionTitle: "تحميل تطبيق الأندرويد (APK)",
     apkOptionDesc: "ملف حقيقي يُثبّت كتطبيق مستقل على هاتفك",
     apkDownloadBtn: "تحميل ملف APK الآن",
-    apkDownloading: "جاري تحميل ملف APK...",
-    apkDownloadedTitle: "تم تحميل ملف APK بنجاح! 🎉",
-    apkDownloadedDesc: "الملف الآن على هاتفك - اتبع الخطوات بالأسفل لتثبيته",
+    apkDownloading: "جاري التحقق من الملف...",
+    apkDownloadedTitle: "بدأ تنزيل التطبيق ⬇️",
+    apkDownloadedDesc: "تابع التنزيل من شريط الإشعارات، وعند اكتماله افتح الملف وثبّته:",
     apkOpenDownloads: "افتح ملف hatsally.apk من مجلد التنزيلات",
     apkStep1Title: "افتح ملف التحميل",
     apkStep1Desc: "افتح hatsally.apk من الإشعار أو مجلد التنزيلات",
@@ -449,32 +499,32 @@ const translations = {
     appName: "HatSally - You WILL Pray",
     appNameShort: "HatSally",
     appSub: "Smart Fajr Alarm",
-    tagline: "The First Smart Fajr Alarm",
+    tagline: "The Fajr alarm that won't let you sleep in",
     taglineInstalled: "Installed on your phone - Works offline",
     taglineReady: "Installable on phone - Works offline",
     heroTitle1: "An alarm that installs",
     heroTitle2: "and won't let you sleep",
-    heroDesc: "Install with one tap as a native app, it calls you by name, escalates with annoying sounds, and works even when phone is silent or offline.",
+    heroDesc: "It calls you by name and gets louder until you photograph the tap, your prayer mat and your face. The Android app rings while closed, even on silent; the web version works while the page stays open.",
     duaSentence: "This app was designed to wake you up for Fajr and all prayers, please don't forget us in your prayers 🤍",
     feature1: "Installs as native app",
     feature2: "Works offline",
-    feature3: "Alerts even when closed",
+    feature3: "Android: rings while closed",
     featureName: "Calls you by name",
     featureEscalate: "Gradual annoying escalation",
     featureCamera: "Photo verification",
     tryNow: "Try Alarm Now",
     downloadPhone: "Download to Phone",
     installNow: "Install Alarm on Your Phone Now",
-    installedBadge: "Installed on your phone ✓ Alarm works even offline",
+    installedBadge: "Installed ✓ works offline",
     installedShort: "Installed ✓",
     installedOnPhone: "Installed on Phone",
     readyToInstall: "Ready to install",
     installBannerTitle: "Install HatSally alarm on your phone now 📲",
-    installBannerDesc: "Works offline and alerts even when browser is closed",
+    installBannerDesc: "The Android app rings even when closed or your phone is on silent",
     installBtn: "Install Now",
     howItWorks: "How it works",
     step1Title: "One-tap install",
-    step1Desc: "Tap install button, you'll get a native app install prompt like any app store app",
+    step1Desc: "On Android, download and install the APK, or add the site to your home screen from the browser menu",
     step1Time: "Instant install",
     step2Title: "Calls you then annoys you",
     step2Desc: "Starts with gentle call by name, after 5 min annoying alarm, after 10 min unbearable nightmare until you wake",
@@ -483,7 +533,7 @@ const translations = {
     step3Desc: "Won't stop until you photograph water tap, prayer mat, and your face with eyes open to prove you're awake",
     step3Time: "Forced verification",
     demoTitle: "Set your name and install now",
-    demoDesc: "Enter your name and alarm time, then tap install - becomes native app working offline",
+    demoDesc: "Enter your name and prayer time, then set the alarm — or try a ring now",
     settings: "Alarm Settings",
     fastMode: "Fast demo mode",
     maleVoice: "Male Voice 👨",
@@ -581,7 +631,7 @@ const translations = {
     neverStops: "Won't stop until you prove you're really awake",
     neverStopsDesc: 'After tapping "I\'m awake", the app will ask you to photograph three things to ensure you got out of bed and made wudu',
     waterStepTitle: "Water Tap",
-    waterStepDesc: "Photograph water tap in bathroom to prove you got up and made wudu. Won't accept old photos, must be live from camera.",
+    waterStepDesc: "Photograph the bathroom tap to show you got up and made wudu, using the camera live.",
     prayerStepTitle: "Prayer Mat",
     prayerStepDesc: "Photograph your prayer place or mat. This proves you went to prayer place and ready to pray.",
     faceStepTitle: "Your face with eyes open",
@@ -589,23 +639,23 @@ const translations = {
     step1: "Step 1",
     step2: "Step 2",
     step3: "Step 3",
-    directOnly: "Live capture only - gallery not accepted",
+    directOnly: "Take each photo live with the camera",
     downloadSectionTitle: "Install alarm on your phone",
     downloadSectionInstalledTitle: "Alarm installed and working!",
     downloadSectionSub: "One tap becomes native app",
     downloadSectionInstalledSub: "Works even offline",
-    downloadSectionDesc: "Tap install button, you'll get install prompt. After install, find HatSally icon on home screen, works even when phone silent and offline.",
-    downloadSectionInstalledDesc: "Excellent! Alarm now installed as native app. Will wake you even if browser closed or offline.",
+    downloadSectionDesc: "To ring while closed or on silent, install the Android app (APK). The browser install works offline while the app stays open.",
+    downloadSectionInstalledDesc: "The alarm is on your phone. With the browser version keep it open overnight; the Android app (APK) rings even when closed.",
     installNowBtn: "Install Now on Your Phone",
     installedBtn: "Installed on Phone ✓",
     manageAlarm: "Manage Alarm",
     installOptions: "Install Options",
-    lightOnly: "Only 12 MB",
-    veryLight: "Very light",
+    lightOnly: "Lightweight",
+    veryLight: "No ads, no accounts",
     offline: "Offline",
     worksOffline: "Works offline",
-    evenClosed: "Even closed",
-    alwaysNotify: "Always alerts",
+    evenClosed: "Android",
+    alwaysNotify: "Rings while closed",
     scanToDownload: "Scan to download",
     openAppBtn: "Open the app if installed",
     permTitle: "Alarm permissions",
@@ -626,7 +676,7 @@ const translations = {
     perm_dndDesc: "To ring at max volume even in silent mode (recommended)",
     guardTitle: "🛡 Native guard is on - the alarm cannot die",
     guardTitleOff: "🛡 Guard is off - set your alarm to start it",
-    guardPinned: "📌 Pinned notification in the status bar that cannot be removed (it comes back instantly)",
+    guardPinned: "📌 Pinned notification (comes back if you swipe it away)",
     guardPinnedOff: "📌 Pinned notification is not active yet",
     guardSystemAlarm: "⏰ Alarm registered inside Android (AlarmManager)",
     guardNoSystemAlarm: "⏰ No alarm registered in the system - press \"Set alarm\" again",
@@ -645,7 +695,7 @@ const translations = {
     permWizardLater: "Later",
     permWizardActivate: "Done - arm the alarm",
     footerMade: "Installs as native app - Works offline",
-    footerRights: "© 2025 HatSally - You WILL Pray",
+    footerRights: "© 2026 HatSally",
     footerWorld: "Made for Muslims worldwide",
     footerInstalled: "Installed on your phone",
     footerPhones: "Installed on 2000+ phones",
@@ -659,9 +709,9 @@ const translations = {
     findIcon: "Find HatSally icon",
     onHomeScreen: "On your phone home screen",
     worksWithoutNet: "Works without internet",
-    alarmWorksOffline: "Alarm will work even without internet",
-    notifyEvenClosed: "Notifies even when closed",
-    notifyDesc: "You'll get notification even if browser closed",
+    alarmWorksOffline: "The alarm works offline",
+    notifyEvenClosed: "Android app",
+    notifyDesc: "Rings even after closing the app or restarting the phone",
     excellentOpen: "Excellent - Open App",
     installAsPWA: "Install as Native App (PWA)",
     recommended: "Recommended ✓",
@@ -671,7 +721,7 @@ const translations = {
     androidDesc: 'Menu ⋮ then "Install App" or "Add to Home Screen"',
     iphone: "iPhone",
     iphoneDesc: 'Share button ⎙ then "Add to Home Screen"',
-    safe: "100% Safe - No data collection - Works offline",
+    safe: "No accounts, no ads — verification photos are checked on your device",
     installingProgress: "Installing alarm on your phone...",
     willAppearSoon: "Will appear as native app on home screen in seconds",
     alarmDaysTitle: "Repeat Days 📅",
@@ -688,13 +738,13 @@ const translations = {
     daysLabel: "day",
     daysLabelPlural: "days",
     alarmWillWorkFor: "Alarm will work for",
-    alarmPersistentTitle: "Unstoppable Alarm 🔒",
-    alarmPersistentDesc: "Works even after closing app and dismissing notification - only stops with photos",
-    cannotClose: "Cannot close!",
-    hardToCloseTitle: "Almost Impossible to Close 🔒",
-    hardToCloseDesc: "This alarm is designed to be extremely hard to close - only stops after 3 AI photo verifications",
-    notificationWillReturn: "Even if you dismiss notification, it will return!",
-    snoozeLimited: "One snooze only (10 sec)",
+    alarmPersistentTitle: "Only photos stop it 🔒",
+    alarmPersistentDesc: "On Android it rings even after the app is closed. In a browser, keep the page open.",
+    cannotClose: "Photos only",
+    hardToCloseTitle: "There is no off button 🔒",
+    hardToCloseDesc: "It stops only after you photograph the tap, the prayer mat and your face",
+    notificationWillReturn: "Swipe the notification away and it comes back",
+    snoozeLimited: "One snooze only (5 min)",
     snoozeUsed: "Snooze used - won't stop now!",
     holdToSnooze: "Hold 3 seconds to snooze",
     days: {
@@ -723,14 +773,14 @@ const translations = {
     persistentAlarm: "Persistent Alarm",
     appUpdated: "App Updated! 🎉",
     appUpdatedDesc: "App automatically updated to new version",
-    appUpdatedDetail: "Improved male voice, better AI, auto-update for all users",
+    appUpdatedDetail: "A new version is here",
     refreshNow: "Refresh Now",
     updating: "Updating...",
     newVersion: "New version",
     autoUpdate: "Auto Update",
     autoUpdateDesc: "Updates reach all users automatically",
-    maleVoiceImproved: "Improved Male Voice 👨",
-    maleVoiceImprovedDesc: "Deep and clear male voice - low pitch",
+    maleVoiceImproved: "Male voice 👨",
+    maleVoiceImprovedDesc: "Calls you by name until you get up",
     language: "Language",
     theme: "Theme",
     light: "Light",
@@ -739,9 +789,9 @@ const translations = {
     apkOptionTitle: "Download Android App (APK)",
     apkOptionDesc: "A real file installed as a standalone app on your phone",
     apkDownloadBtn: "Download APK File Now",
-    apkDownloading: "Downloading APK file...",
-    apkDownloadedTitle: "APK Downloaded Successfully! 🎉",
-    apkDownloadedDesc: "The file is now on your phone - follow steps below to install it",
+    apkDownloading: "Checking the file...",
+    apkDownloadedTitle: "Your download has started ⬇️",
+    apkDownloadedDesc: "Watch the notification bar; when it finishes, open the file to install:",
     apkOpenDownloads: "Open hatsally.apk from Downloads folder",
     apkStep1Title: "Open the downloaded file",
     apkStep1Desc: "Open hatsally.apk from notification or Downloads folder",
@@ -819,7 +869,8 @@ export default function Page() {
   const [alarmStage, setAlarmStage] = useState<AlarmStage>("idle");
   const [timeSinceRinging, setTimeSinceRinging] = useState(0);
   const [fastMode, setFastMode] = useState(true);
-  const [currentTime, setCurrentTime] = useState(new Date());
+  // null أثناء التوليد المسبق حتى لا يختلف النص بين الخادم والمتصفح
+  const [currentTime, setCurrentTime] = useState<Date | null>(null);
   const [verificationTasks, setVerificationTasks] = useState<VerificationTask[]>([]);
   const [currentVerificationIndex, setCurrentVerificationIndex] = useState(0);
   const [isCameraOpen, setIsCameraOpen] = useState(false);
@@ -827,6 +878,8 @@ export default function Page() {
   const [showDownloadModal, setShowDownloadModal] = useState(false);
   const [showPermWizard, setShowPermWizard] = useState(false);
   const [showDhikr, setShowDhikr] = useState(false);
+  const [reader, setReader] = useState<"quran" | "nawawi" | null>(null);
+  const closeReader = useCallback(() => setReader(null), []);
   const [permChecking, setPermChecking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
@@ -841,9 +894,18 @@ export default function Page() {
   const [customDuration, setCustomDuration] = useState<number>(30);
   const [alarmStartDate, setAlarmStartDate] = useState<string | null>(null);
   const [snoozeCount, setSnoozeCount] = useState(0);
-  const [snoozeHoldProgress, setSnoozeHoldProgress] = useState(0);
-  const [isHoldingSnooze, setIsHoldingSnooze] = useState(false);
-  const snoozeHoldRef = useRef<NodeJS.Timeout | null>(null);
+  const [snoozeUntil, setSnoozeUntil] = useState(0);
+  const [isDemo, setIsDemo] = useState(false);
+  const [soundBlocked, setSoundBlocked] = useState(false);
+  /** بداية الرنين الحالي، وأول رنين لهذا الموعد (للتصعيد وحفظ الجلسة) */
+  const ringStartRef = useRef(0);
+  const firstRingRef = useRef(0);
+  const sirenRef = useRef<Siren | null>(null);
+  const siren = useCallback(() => (sirenRef.current ??= new Siren()), []);
+  // لا نحفظ الجلسة أو الإعدادات قبل قراءة المحفوظ منها
+  const [hydrated, setHydrated] = useState(false);
+  // معلومات الجهاز تُقرأ بعد التحميل (قراءتها أثناء العرض كانت تسبب خطأ Hydration)
+  const [device, setDevice] = useState({ android: false, ios: false, pageUrl: "" });
 
   // PWA Install states
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
@@ -856,7 +918,7 @@ export default function Page() {
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{ version: string; message: string } | null>(null);
   const [justUpdated, setJustUpdated] = useState(false);
-  const [appVersion] = useState("5.3.1-native-engine-v3");
+  const [appVersion] = useState("5.4.0");
 
   // Native APK + real APK download states
   const [isNativeApp, setIsNativeApp] = useState(false);
@@ -866,20 +928,20 @@ export default function Page() {
   const [nativeHydrated, setNativeHydrated] = useState(false);
   const [guardTesting, setGuardTesting] = useState(false);
   const [apkInfo, setApkInfo] = useState<ApkInfo | null>(null);
-  const [apkProgress, setApkProgress] = useState(0);
   const [apkDownloading, setApkDownloading] = useState(false);
   const [apkDownloaded, setApkDownloaded] = useState(false);
   const [apkError, setApkError] = useState<string | null>(null);
   const alarmStageRef = useRef<AlarmStage>("idle");
+  // قفل يمنع الرنين المزدوج: محرك الويب + المحرك الأصلي + مستمع التنبيه
+  // قد يكتشفون الموعد في نفس اللحظة (صوت ونداء مضاعف = كارثة 😅)
+  const ringLockRef = useRef(false);
+  /** وقت آخر إنهاء/غفوة: لتجاهل قراءة رنين قديمة من المحرك الأصلي */
+  const completedAtRef = useRef(0);
+  const snoozedAtRef = useRef(0);
 
-  const audioContextRef = useRef<AudioContext | null>(null);
-  const oscillatorsRef = useRef<OscillatorNode[]>([]);
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
-  const speechIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const escalationIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const verificationSpeechRef = useRef<NodeJS.Timeout | null>(null);
 
   const t = translations[language];
   // ترجمة ديناميكية لمفاتيح الفحوصات والنصائح القادمة من محرك التحقق
@@ -981,6 +1043,24 @@ export default function Page() {
     }
     if (savedStartDate) setAlarmStartDate(savedStartDate);
     if (savedActive === 'true') setIsAlarmActive(true);
+
+    // أُغلقت الصفحة أو أُعيد تحميلها أثناء المنبه؟ نكمل من حيث توقفنا
+    if (!checkNativeApp()) {
+      const now = Date.now();
+      const saved = parseSession(localStorage.getItem(SESSION_KEY), now);
+      if (saved) {
+        const session = resumeSession(saved, now);
+        ringStartRef.current = session.startedAt;
+        firstRingRef.current = session.firstRingAt;
+        ringLockRef.current = true;
+        setSnoozeCount(session.snoozeCount);
+        setSnoozeUntil(session.snoozeUntil);
+        setCurrentVerificationIndex(session.verificationIndex);
+        setAlarmStage(session.stage);
+      }
+    }
+    setDevice({ android: isAndroidDevice(), ios: isIosDevice(), pageUrl: window.location.href.split("?")[0] });
+    setHydrated(true);
 
     const checkStandalone = () => {
       const standalone = window.matchMedia("(display-mode: standalone)").matches || (window.navigator as any).standalone === true;
@@ -1173,66 +1253,41 @@ export default function Page() {
   }, [theme]);
 
   useEffect(() => {
-    const interval = setInterval(() => setCurrentTime(new Date()), 1000);
-    return () => clearInterval(interval);
+    const tick = () => setCurrentTime(new Date());
+    const first = setTimeout(tick, 0);
+    const interval = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(interval);
+    };
   }, []);
 
-  // فتح قفل الصوت عند أي تفاعل: بدونه يرنّ المنبه صامتاً (سياسة المتصفح)
+  // المتصفح لا يسمح بالصوت قبل أول تفاعل: نجهّز الصفارة عند أول لمسة
   useEffect(() => {
-    const unlock = () => {
-      try {
-        const Ctor = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-        if (!audioContextRef.current && Ctor) audioContextRef.current = new Ctor();
-        if (audioContextRef.current && audioContextRef.current.state === "suspended") {
-          void audioContextRef.current.resume();
-        }
-      } catch {}
-    };
-    window.addEventListener("pointerdown", unlock);
+    const unlock = () => siren().prime();
+    window.addEventListener("pointerup", unlock);
     window.addEventListener("keydown", unlock);
-    window.addEventListener("touchend", unlock);
     return () => {
-      window.removeEventListener("pointerdown", unlock);
+      window.removeEventListener("pointerup", unlock);
       window.removeEventListener("keydown", unlock);
-      window.removeEventListener("touchend", unlock);
     };
-  }, []);
+  }, [siren]);
 
   useEffect(() => {
     return () => {
-      stopAllSounds();
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      if (snoozeHoldRef.current) clearInterval(snoozeHoldRef.current);
+      sirenRef.current?.stop();
+      streamRef.current?.getTracks().forEach((t) => t.stop());
     };
   }, []);
 
-  const stopAllSounds = useCallback(() => {
-    oscillatorsRef.current.forEach((osc) => {
-      try {
-        osc.stop();
-      } catch {}
-    });
-    oscillatorsRef.current = [];
-    if (audioContextRef.current) {
-      try {
-        audioContextRef.current.close();
-      } catch {}
-      audioContextRef.current = null;
-    }
-    if (speechIntervalRef.current) {
-      clearInterval(speechIntervalRef.current);
-      speechIntervalRef.current = null;
-    }
-    if (verificationSpeechRef.current) {
-      clearInterval(verificationSpeechRef.current);
-      verificationSpeechRef.current = null;
-    }
+  /** إيقاف كل صوت واهتزاز (عند الغفوة أو الاكتمال) */
+  const silence = useCallback(() => {
+    sirenRef.current?.stop();
     if ("speechSynthesis" in window) {
       try { window.speechSynthesis.cancel(); } catch {}
     }
     void stopNativeSpeech();
+    try { navigator.vibrate?.(0); } catch {}
   }, []);
 
   const [verificationAttempts, setVerificationAttempts] = useState(0);
@@ -1299,20 +1354,21 @@ export default function Page() {
   const speakVerification = useCallback((taskId: VerificationId, name: string) => {
     let text = "";
     if (language === "ar") {
-      if (taskId === "water") text = `يا ${name} صور صنبور المياه الآن لإثبات الوضوء! هيا يا ${name}! بصوت رجل!`;
+      if (taskId === "water") text = `يا ${name} صور صنبور المياه الآن لإثبات الوضوء! هيا يا ${name}!`;
       else if (taskId === "prayer") text = `أحسنت يا ${name}! الآن صور المصلاة يا ${name}! ممتاز يا بطل!`;
       else text = `ممتاز يا ${name}! الآن صور وجهك وعيناك مفتوحتان يا ${name}! افتح عينيك جيدا يا ${name}!`;
     } else {
-      if (taskId === "water") text = `${name} photograph water tap now to prove wudu! Come on ${name}! Male voice!`;
+      if (taskId === "water") text = `${name} photograph water tap now to prove wudu! Come on ${name}!`;
       else if (taskId === "prayer") text = `Good ${name}! Now photograph prayer mat ${name}! Excellent!`;
       else text = `Excellent ${name}! Now photograph your face with eyes open ${name}! Open your eyes wide ${name}!`;
     }
+    sirenRef.current?.duck();
     // داخل تطبيق APK: النطق عبر محرك الهاتف الأصلي (WebView لا يدعم speechSynthesis)
     if (isNativeApp) {
-      if (!isMuted) void nativeSpeak(text, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
+      void nativeSpeak(text, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
       return;
     }
-    if (isMuted || !("speechSynthesis" in window)) return;
+    if (!("speechSynthesis" in window)) return;
     window.speechSynthesis.cancel();
     const utterance = new SpeechSynthesisUtterance(text);
     utterance.lang = language === "ar" ? "ar-SA" : "en-US";
@@ -1327,31 +1383,26 @@ export default function Page() {
       console.log(`🎙️ [Male Voice v5] Verification using: ${bestMale.name} (${bestMale.lang}) pitch ${utterance.pitch}`);
     }
     
-    // If voices not loaded, retry
-    if (window.speechSynthesis.getVoices().length === 0) {
-      setTimeout(() => speakVerification(taskId, name), 200);
-      return;
-    }
-    
     window.speechSynthesis.speak(utterance);
-  }, [isMuted, language, getBestMaleVoice, isNativeApp]);
+  }, [language, getBestMaleVoice, isNativeApp]);
 
   const speakWakeUp = useCallback(
     (name: string, urgent = false) => {
       const text = urgent
         ? language === "ar"
-          ? `استيقظ يا ${name}! استيقظ حالاً يا ${name}! وقت الصلاة قد حان! قم يا ${name}! بصوت رجل قوي!`
-          : `Wake up ${name}! Wake up now ${name}! Prayer time is here! Get up ${name}! Male voice!`
+          ? `استيقظ يا ${name}! استيقظ حالاً يا ${name}! وقت الصلاة قد حان! قم يا ${name}!`
+          : `Wake up ${name}! Wake up now ${name}! Prayer time is here! Get up ${name}!`
         : language === "ar"
-        ? `استيقظ يا ${name}... استيقظ يا ${name}... حان وقت الفجر يا ${name}... قم للصلاة يا ${name}... بصوت رجل`
-        : `Wake up ${name}... Wake up ${name}... It's Fajr time ${name}... Get up for prayer ${name}... Male voice`;
+        ? `استيقظ يا ${name}... استيقظ يا ${name}... حان وقت الفجر يا ${name}... قم للصلاة يا ${name}`
+        : `Wake up ${name}... Wake up ${name}... It's Fajr time ${name}... Get up for prayer ${name}`;
 
+      sirenRef.current?.duck();
       // داخل تطبيق APK: النطق عبر محرك الهاتف الأصلي (WebView لا يدعم speechSynthesis)
       if (isNativeApp) {
-        if (!isMuted) void nativeSpeak(text, { lang: language === "ar" ? "ar-SA" : "en-US", rate: urgent ? 1.0 : 0.9, pitch: urgent ? 0.75 : 0.65 });
+        void nativeSpeak(text, { lang: language === "ar" ? "ar-SA" : "en-US", rate: urgent ? 1.0 : 0.9, pitch: urgent ? 0.75 : 0.65 });
         return;
       }
-      if (isMuted || !("speechSynthesis" in window)) return;
+      if (!("speechSynthesis" in window)) return;
       window.speechSynthesis.cancel();
 
       const utterance = new SpeechSynthesisUtterance(text);
@@ -1369,200 +1420,17 @@ export default function Page() {
         console.log(`🎙️ [Male Voice v5] No male voice found, using low pitch ${utterance.pitch} to force male sound`);
       }
 
-      const voices = window.speechSynthesis.getVoices();
-      if (voices.length === 0) {
-        setTimeout(() => {
-          const retryVoices = window.speechSynthesis.getVoices();
-          if (retryVoices.length > 0) {
-            speakWakeUp(name, urgent);
-          }
-        }, 200);
-        return;
-      }
-
       window.speechSynthesis.speak(utterance);
     },
-    [isMuted, language, getBestMaleVoice, isNativeApp]
+    [language, getBestMaleVoice, isNativeApp]
   );
 
-  const stopOscillatorsOnly = useCallback(() => {
-    oscillatorsRef.current.forEach((osc) => {
-      try { osc.stop(); } catch {}
-    });
-    oscillatorsRef.current = [];
-    if (audioContextRef.current) {
-      try { audioContextRef.current.close(); } catch {}
-      audioContextRef.current = null;
-    }
-  }, []);
-
-  const playGentleToneForVerification = useCallback(() => {
-    if (isMuted) return;
-    if (!audioContextRef.current) {
-      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    const ctx = audioContextRef.current;
-    if (ctx.state === "suspended") void ctx.resume();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 880;
-    gain.gain.value = 0.08;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    setTimeout(() => { try { osc.stop(); } catch {} }, 400);
-  }, [isMuted]);
-
-  const playGentleTone = useCallback(() => {
-    if (isMuted) return;
-    if (!audioContextRef.current) {
-      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    const ctx = audioContextRef.current;
-    if (ctx.state === "suspended") void ctx.resume();
-    const osc = ctx.createOscillator();
-    const gain = ctx.createGain();
-    osc.type = "sine";
-    osc.frequency.value = 440;
-    gain.gain.value = 0.1;
-    osc.connect(gain);
-    gain.connect(ctx.destination);
-    osc.start();
-    oscillatorsRef.current.push(osc);
-    gain.gain.linearRampToValueAtTime(0.15, ctx.currentTime + 0.5);
-    setTimeout(() => {
-      gain.gain.linearRampToValueAtTime(0, ctx.currentTime + 0.5);
-      setTimeout(() => {
-        try { osc.stop(); } catch {}
-      }, 600);
-    }, 2000);
-  }, [isMuted]);
-
-  const playAnnoyingSounds = useCallback(() => {
-    if (isMuted) return;
-    stopOscillatorsOnly();
-    if (!audioContextRef.current) {
-      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    const ctx = audioContextRef.current;
-    if (ctx.state === "suspended") void ctx.resume();
-    for (let i = 0; i < 3; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      osc.type = i === 0 ? "square" : i === 1 ? "sawtooth" : "triangle";
-      osc.frequency.value = 800 + Math.random() * 600 + i * 200;
-      gain.gain.value = 0.15;
-      osc.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      const lfo = ctx.createOscillator();
-      const lfoGain = ctx.createGain();
-      lfo.frequency.value = 5 + i;
-      lfoGain.gain.value = 200;
-      lfo.connect(lfoGain);
-      lfoGain.connect(osc.frequency);
-      lfo.start();
-      oscillatorsRef.current.push(osc, lfo);
-      const interval = setInterval(() => {
-        gain.gain.value = gain.gain.value > 0 ? 0 : 0.2;
-      }, 300 + i * 100);
-      setTimeout(() => clearInterval(interval), 10000);
-    }
-  }, [isMuted, stopOscillatorsOnly]);
-
-  const playExtremeSounds = useCallback(() => {
-    if (isMuted) return;
-    stopOscillatorsOnly();
-    if (!audioContextRef.current) {
-      audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-    }
-    const ctx = audioContextRef.current;
-    if (ctx.state === "suspended") void ctx.resume();
-    for (let i = 0; i < 5; i++) {
-      const osc = ctx.createOscillator();
-      const gain = ctx.createGain();
-      const filter = ctx.createBiquadFilter();
-      osc.type = ["square", "sawtooth", "triangle", "square", "sawtooth"][i] as OscillatorType;
-      osc.frequency.value = 300 + Math.random() * 2000;
-      filter.type = "bandpass";
-      filter.frequency.value = 1000 + Math.random() * 2000;
-      gain.gain.value = 0.25;
-      osc.connect(filter);
-      filter.connect(gain);
-      gain.connect(ctx.destination);
-      osc.start();
-      const jumpInterval = setInterval(() => {
-        osc.frequency.linearRampToValueAtTime(200 + Math.random() * 3000, ctx.currentTime + 0.1);
-        gain.gain.linearRampToValueAtTime(Math.random() * 0.4 + 0.1, ctx.currentTime + 0.1);
-      }, 150 + Math.random() * 300);
-      oscillatorsRef.current.push(osc);
-      setTimeout(() => clearInterval(jumpInterval), 15000);
-    }
-    const bufferSize = ctx.sampleRate * 2;
-    const buffer = ctx.createBuffer(1, bufferSize, ctx.sampleRate);
-    const output = buffer.getChannelData(0);
-    for (let i = 0; i < bufferSize; i++) {
-      output[i] = Math.random() * 2 - 1;
-    }
-    const whiteNoise = ctx.createBufferSource();
-    whiteNoise.buffer = buffer;
-    const noiseGain = ctx.createGain();
-    noiseGain.gain.value = 0.1;
-    whiteNoise.connect(noiseGain);
-    noiseGain.connect(ctx.destination);
-    whiteNoise.start();
-  }, [isMuted, stopOscillatorsOnly]);
-
-  useEffect(() => {
-    // داخل APK لا يوجد JavaScript clock trigger إطلاقاً؛ AlarmManager وحده.
-    if (isNativeApp || !isAlarmActive || alarmStage !== "idle") return;
-    runAlarmCheck(); // نسخة المتصفح فقط
-    const interval = setInterval(runAlarmCheck, 1000);
-    return () => clearInterval(interval);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isNativeApp, isAlarmActive, alarmStage, alarmTime, selectedDays, durationDays, alarmStartDate]);
-
-  useEffect(() => {
-    if (isNativeApp || alarmStage === "idle" || alarmStage === "verification" || alarmStage === "completed") return;
-    const escalationTime = fastMode ? 15 : 5 * 60;
-    const extremeTime = fastMode ? 30 : 10 * 60;
-    const interval = setInterval(() => {
-      setTimeSinceRinging((prev) => {
-        const next = prev + 1;
-        if (next === escalationTime && alarmStage === "ringing") {
-          setAlarmStage("annoying");
-          playAnnoyingSounds();
-          if (userName) speakWakeUp(userName, true);
-          speechIntervalRef.current = setInterval(() => {
-            if (userName) speakWakeUp(userName, true);
-          }, 8000) as any;
-          if (navigator.serviceWorker?.controller) {
-            navigator.serviceWorker?.controller.postMessage({ type: "TRIGGER_ALARM", name: userName, stage: "annoying" });
-          }
-        } else if (next === extremeTime && alarmStage === "annoying") {
-          setAlarmStage("extreme");
-          playExtremeSounds();
-          if (navigator.serviceWorker?.controller) {
-            navigator.serviceWorker?.controller.postMessage({ type: "TRIGGER_ALARM", name: userName, stage: "extreme" });
-          }
-        }
-        return next;
-      });
-    }, 1000);
-    escalationIntervalRef.current = interval as any;
-    return () => clearInterval(interval);
-  }, [isNativeApp, alarmStage, fastMode, userName, playAnnoyingSounds, playExtremeSounds, speakWakeUp]);
-
-  // قفل يمنع الرنين المزدوج: محرك الويب + المحرك الأصلي + مستمع التنبيه
-  // قد يكتشفون الموعد في نفس اللحظة (صوت ونداء مضاعف = كارثة 😅)
-  const ringLockRef = useRef(false);
-
-  const triggerAlarm = useCallback((opts?: { demo?: boolean; nativeOrigin?: boolean }) => {
+  const triggerAlarm = useCallback((opts?: { demo?: boolean; nativeOrigin?: boolean; startedAt?: number }) => {
+    const demo = opts?.demo === true;
     const fromNativeEngine = opts?.nativeOrigin === true;
     // داخل APK لا تكتب React حالة fired ولا تبدأ Native من JS؛ AlarmReceiver
     // والخدمة الأصلية هما المصدر الوحيد. هذا الفرع للويب فقط.
-    if (!opts?.demo && !fromNativeEngine) {
+    if (!demo && !fromNativeEngine) {
       if (ringLockRef.current) {
         console.log("🔒 ring already started - ignoring duplicate trigger");
         return;
@@ -1570,40 +1438,28 @@ export default function Page() {
       ringLockRef.current = true;
       try { localStorage.setItem("hatsally-last-fired", getTodayKey(new Date())); } catch {}
     }
-    // فتح قفل الصوت: المتصفح يعلّق AudioContext بدون تفاعل سابق فيرنّ صامتاً!
-    try {
-      if (!audioContextRef.current) {
-        audioContextRef.current = new (window.AudioContext || (window as any).webkitAudioContext)();
-      }
-      if (audioContextRef.current.state === "suspended") void audioContextRef.current.resume();
-    } catch {}
-    setAlarmStage("ringing");
+    ringStartRef.current = opts?.startedAt || Date.now();
+    firstRingRef.current = ringStartRef.current;
+    setIsDemo(demo);
+    setSnoozeCount(0);
+    setSnoozeUntil(0);
     setTimeSinceRinging(0);
+    setVerificationTasks((prev) => prev.map((task) => ({ ...task, completed: false, image: null })));
+    setCurrentVerificationIndex(0);
+    setVerificationAttempts(0);
+    setCapturedImage(null);
+    setAiResult(null);
+    setAlarmStage("ringing");
     // تسخين محرك كشف الوجه مبكراً حتى يكون جاهزاً عند التحقق
     warmUpVerification();
-    if (fromNativeEngine) {
-      // الصوت/الاهتزاز/الشاشة تعمل بالفعل من AlarmRinger. الواجهة هنا
-      // مستهلك للحالة فقط ولا تشغّل WebAudio أو TTS أو markFired.
-      return;
-    }
-    // نسخة المتصفح فقط: WebAudio/WakeLock أفضل جهد وليست ضمان منبه نظام.
-    void enforceRinging();
-    if (userName) speakWakeUp(userName, false);
-    playGentleTone();
-    speechIntervalRef.current = setInterval(() => {
-      if (userName) speakWakeUp(userName, false);
-      playGentleTone();
-    }, 6000) as any;
-    if ("vibrate" in navigator) {
-      navigator.vibrate([1000, 500, 1000, 500, 2000]);
-    }
-    if (!isNativeApp && navigator.serviceWorker?.controller) {
-      navigator.serviceWorker.controller.postMessage({ type: "TRIGGER_ALARM", name: userName, stage: "ringing" });
-    }
-  }, [isNativeApp, userName, speakWakeUp, playGentleTone]);
+    // الصوت والاهتزاز يتبعان مرحلة المنبه (انظر «محرك الصوت» أدناه)، وداخل APK
+    // يرنّ AlarmRinger بالفعل فالواجهة هنا مجرد عرض للحالة.
+    if (!fromNativeEngine) void enforceRinging();
+  }, []);
 
   // نص الرنين القادم + العد التنازلي الحي (يُعاد حسابه كل ثانية مع عدّاد currentTime)
   const renderNextRing = () => {
+    if (!currentTime) return null;
     const next = computeNextRing(new Date(currentTime), { time: alarmTime, days: selectedDays, startDate: alarmStartDate, durationDays });
     if (!next) return <span className="opacity-70">{t.nextRingNone}</span>;
     const diffMs = Math.max(0, next.getTime() - currentTime.getTime());
@@ -1618,17 +1474,11 @@ export default function Page() {
   };
 
   // الفحص الموحد للموعد: العدّاد الدوري + اللحاق عند الفتح/الاستئناف (الضغط على التنبيه وهو مغلق)
+  // يقرأ الإعدادات المحفوظة (لا قيم الحقول أثناء الكتابة) حتى لا يرنّ
+  // المنبه على وقت لم يكتمل إدخاله بعد.
   const runAlarmCheck = useCallback(() => {
-    if (isNativeApp || !isAlarmActive || alarmStage !== "idle") return;
-    let lastFired: string | null = null;
-    try { lastFired = localStorage.getItem("hatsally-last-fired"); } catch {}
-    const decision = decideAlarm(new Date(), {
-      time: alarmTime,
-      days: selectedDays,
-      startDate: alarmStartDate,
-      durationDays,
-      lastFiredKey: lastFired,
-    });
+    if (isNativeApp || !isAlarmActive || !canStartRing(alarmStage)) return;
+    const decision = decideAlarm(new Date(), readSavedAlarm());
     if (decision.action === "ring") {
       console.log("⏰ Time reached - ringing!");
       triggerAlarm();
@@ -1640,26 +1490,30 @@ export default function Page() {
       try { localStorage.setItem("hatsally-alarm-active", "false"); } catch {}
       void cancelNativeAlarm();
     }
-  }, [isNativeApp, isAlarmActive, alarmStage, alarmTime, selectedDays, durationDays, alarmStartDate, triggerAlarm]);
+  }, [isNativeApp, isAlarmActive, alarmStage, triggerAlarm]);
 
   // فكّ قفل الرنين عندما يعود المنبه للخمول أو يكتمل التحقق
   useEffect(() => {
     if (alarmStage === "idle" || alarmStage === "completed") ringLockRef.current = false;
   }, [alarmStage]);
 
-  // اللحاق بالرنين عند فتح التطبيق أو العودة إليه أو عودة الإنترنت
+  // فحص كل ثانية + اللحاق بالرنين عند فتح التطبيق أو العودة إليه
   useEffect(() => {
-    runAlarmCheck();
+    if (isNativeApp) return;
+    const first = setTimeout(runAlarmCheck, 0);
+    const interval = setInterval(runAlarmCheck, 1000);
     const onReturn = () => { if (!document.hidden) runAlarmCheck(); };
     document.addEventListener("visibilitychange", onReturn);
     window.addEventListener("focus", onReturn);
     window.addEventListener("online", onReturn);
     return () => {
+      clearTimeout(first);
+      clearInterval(interval);
       document.removeEventListener("visibilitychange", onReturn);
       window.removeEventListener("focus", onReturn);
       window.removeEventListener("online", onReturn);
     };
-  }, [runAlarmCheck]);
+  }, [isNativeApp, runAlarmCheck]);
 
   // مرجع دائم لآخر نسخة من triggerAlarm (لمستمع التنبيه الأصلي)
   const triggerAlarmRef = useRef(triggerAlarm);
@@ -1672,8 +1526,8 @@ export default function Page() {
     void onNativeAlarmTap(() => {
       // الضغط على الإشعار لا يثبت حلول الموعد؛ اقرأ حالة Android أولاً.
       void getNativeAlarmState().then((st) => {
-        if (st?.ringing && alarmStageRef.current === "idle") {
-          triggerAlarmRef.current({ nativeOrigin: true });
+        if (st?.ringing && canStartRing(alarmStageRef.current)) {
+          triggerAlarmRef.current({ nativeOrigin: true, startedAt: st.ringStartedAt });
         }
       });
     }).then((fn) => { off = fn; });
@@ -1738,10 +1592,21 @@ export default function Page() {
         setIsAlarmActive(st.armed);
         setNativeHydrated(true);
       }
-      if (st.ringing && alarmStageRef.current === "idle") {
-        console.log("⏰ Native engine is ringing → starting in-app ring + escalation");
-        triggerAlarmRef.current({ nativeOrigin: true });
-      } else if (st.verificationRequired && alarmStageRef.current === "idle") {
+      const stage = alarmStageRef.current;
+      const fresh = st.ringing && st.ringStartedAt > completedAtRef.current;
+      if (st.snoozeUntil > Date.now() && canStartRing(stage)) {
+        // غفوة أصلية ما زالت قائمة (أُعيد فتح التطبيق أثناءها)
+        setSnoozeCount(1);
+        setSnoozeUntil(st.snoozeUntil);
+        setAlarmStage("snoozed");
+      } else if (fresh && stage === "snoozed" && st.ringStartedAt > snoozedAtRef.current) {
+        ringStartRef.current = st.ringStartedAt;
+        setSnoozeUntil(0);
+        setAlarmStage("ringing");
+      } else if (fresh && canStartRing(stage)) {
+        console.log("⏰ Native engine is ringing → showing the alarm screen");
+        triggerAlarmRef.current({ nativeOrigin: true, startedAt: st.ringStartedAt });
+      } else if (st.verificationRequired && !st.ringing && stage === "idle") {
         setAlarmStage("verification");
       }
     };
@@ -1800,26 +1665,15 @@ export default function Page() {
       const handleSWMessage = (event: MessageEvent) => {
         const data = event.data;
         if (!data) return;
-        if (data.type === "ALARM_TRIGGERED") {
+        if (data.type === "ALARM_TRIGGERED" || data.type === "NOTIFICATION_WAKE") {
           if (isNativeApp) return; // APK trusts AlarmReceiver only
-          console.log("🔔 SW triggered browser alarm", data);
-          if (alarmStage === "idle") {
-            triggerAlarm();
-          }
-        }
-        if (data.type === "NOTIFICATION_WAKE") {
-          if (isNativeApp) return;
-          console.log("🔔 SW browser notification tapped", data);
-          if (alarmStage === "idle") {
-            triggerAlarm();
-          }
+          // لا نكرر رنين يوم رنّ بالفعل (إشعار قديم أو فحص متأخر من الـ SW)
+          let lastFired: string | null = null;
+          try { lastFired = localStorage.getItem("hatsally-last-fired"); } catch {}
+          if (canStartRing(alarmStageRef.current) && lastFired !== getTodayKey(new Date())) triggerAlarm();
         }
         if (data.type === "NOTIFICATION_RESURRECTED") {
-          console.log("🔒 Notification resurrected - cannot dismiss");
-          if (alarmStage !== "idle" && alarmStage !== "completed") {
-            playExtremeSounds();
-            if (userName) speakWakeUp(userName, true);
-          }
+          sirenRef.current?.ensure();
         }
         if (data.type === "APP_UPDATED") {
           console.log("🎉 APP_UPDATED via SW message:", data.version);
@@ -1843,60 +1697,182 @@ export default function Page() {
       navigator.serviceWorker.addEventListener("message", handleSWMessage);
       return () => navigator.serviceWorker.removeEventListener("message", handleSWMessage);
     }
-  }, [alarmStage, userName, triggerAlarm, playExtremeSounds, speakWakeUp, language, appVersion]);
+  }, [isNativeApp, triggerAlarm, language, appVersion]);
 
-  // Prevent closing when alarm is ringing / verification / extreme - after sound functions
+  // منع الإغلاق السهل أثناء الرنين/الغفوة/التحقق (ليس في التجربة)
+  const blocking = !isDemo && (isRingingStage(alarmStage) || alarmStage === "verification" || alarmStage === "snoozed");
   useEffect(() => {
-    const shouldBlock = alarmStage === "ringing" || alarmStage === "annoying" || alarmStage === "extreme" || alarmStage === "verification";
-    if (!shouldBlock) return;
+    if (!blocking) return;
+    const title = language === "ar" ? `⏰ المنبه لا يزال يعمل - ${userName}` : `⏰ Alarm still on - ${userName}`;
+    const body = language === "ar" ? "لن يتوقف إلا بتصوير الصنبور والمصلاة ووجهك" : "Only the three photos stop it";
     const handleBeforeUnload = (e: BeforeUnloadEvent) => {
       e.preventDefault();
-      e.returnValue = language === "ar" ? "المنبه يرن! لا يمكن إغلاق الصفحة إلا بالتصوير!" : "Alarm ringing! Can only stop with photo verification!";
+      e.returnValue = title;
       return e.returnValue;
     };
     const handleVisibilityChange = () => {
-      if (document.hidden && shouldBlock) {
-        if (userName) speakWakeUp(userName, true);
-        if ("vibrate" in navigator) navigator.vibrate([500,200,500,200,1000]);
-        if (isNativeApp) {
-          void notifyNative(
-            language === "ar" ? `⏰ ${t.cannotClose} - ${userName}` : `⏰ ${t.cannotClose} - ${userName}`,
-            language === "ar" ? "المنبه لا يزال يعمل! لن يتوقف إلا بالتصوير" : "Alarm still ringing! Only photo verification stops it"
-          );
-        }
-        if ("Notification" in window && Notification.permission === "granted") {
-          try {
-            new Notification(language === "ar" ? `⏰ ${t.cannotClose} - ${userName}` : `⏰ ${t.cannotClose} - ${userName}`, {
-              body: language === "ar" ? "المنبه لا يزال يعمل! لن يتوقف إلا بالتصوير" : "Alarm still ringing! Only photo verification stops it",
-              icon: "/icons/icon-192.png",
-              requireInteraction: true,
-              tag: "persistent-alarm",
-            } as any);
-          } catch {}
-        }
+      if (!document.hidden) return;
+      if (isNativeApp) {
+        void notifyNative(title, body);
+      } else if ("Notification" in window && Notification.permission === "granted") {
+        try {
+          new Notification(title, { body, icon: "/icons/icon-192x192.png", requireInteraction: true, tag: "persistent-alarm" });
+        } catch {}
       }
     };
+    history.pushState(null, "", location.href);
+    const handlePopState = () => history.pushState(null, "", location.href);
     window.addEventListener("beforeunload", handleBeforeUnload);
     document.addEventListener("visibilitychange", handleVisibilityChange);
-    const pushState = () => { history.pushState(null, "", location.href); };
-    pushState();
-    const handlePopState = () => {
-      if (shouldBlock) {
-        pushState();
-        if (language === "ar") alert("لا يمكن الرجوع! المنبه يرن - يجب التصوير أولاً!");
-        else alert("Cannot go back! Alarm ringing - must verify with photos!");
-        if (userName) speakWakeUp(userName, true);
-      }
-    };
     window.addEventListener("popstate", handlePopState);
     return () => {
       window.removeEventListener("beforeunload", handleBeforeUnload);
       document.removeEventListener("visibilitychange", handleVisibilityChange);
       window.removeEventListener("popstate", handlePopState);
     };
-  }, [alarmStage, language, userName, t.cannotClose, speakWakeUp, isNativeApp]);
+  }, [blocking, language, userName, isNativeApp]);
+
+  /* ------------------------------------------------------------------ */
+  /* محرك الصوت: الصوت والاهتزاز يتبعان مرحلة المنبه ولا يتوقفان وحدهما  */
+  /* ------------------------------------------------------------------ */
+  const soundLevel: SirenLevel | null =
+    alarmStage === "ringing" ? "gentle"
+    : alarmStage === "annoying" ? "annoying"
+    : alarmStage === "extreme" ? "extreme"
+    : alarmStage === "verification" ? "verify"
+    : null;
+  // داخل APK يرنّ المحرك الأصلي؛ صوت المتصفح فقط إن لم يوجد محرك أصلي
+  const webSound = !isNativeApp || nativeEngineOk === false;
+  const muted = isDemo && isMuted; // الكتم للتجربة فقط، لا للمنبه الحقيقي
+  const currentTaskId = verificationTasks[currentVerificationIndex]?.id;
+
+  useEffect(() => {
+    if (!soundLevel || muted || !webSound) {
+      sirenRef.current?.stop();
+      return;
+    }
+    let cancelled = false;
+    void siren().play(soundLevel).then((ok) => {
+      if (!cancelled) setSoundBlocked(!ok);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [soundLevel, muted, webSound, siren]);
+
+  useEffect(() => {
+    const resume = () => {
+      if (!document.hidden) sirenRef.current?.ensure();
+    };
+    document.addEventListener("visibilitychange", resume);
+    return () => document.removeEventListener("visibilitychange", resume);
+  }, []);
+
+  // اهتزاز متكرر + نداء بالاسم
+  useEffect(() => {
+    if (!soundLevel || muted) return;
+    const buzz = () => {
+      try { navigator.vibrate?.(VIBRATION[soundLevel]); } catch {}
+    };
+    if (webSound) buzz();
+    const vibrateTimer = webSound ? setInterval(buzz, 4000) : null;
+    const say = () => {
+      if (!userName) return;
+      if (soundLevel === "verify") speakVerification(currentTaskId ?? "water", userName);
+      else if (!isNativeApp) speakWakeUp(userName, soundLevel !== "gentle");
+    };
+    const firstSay = setTimeout(say, soundLevel === "verify" ? 600 : 1500);
+    const voiceTimer = setInterval(say, soundLevel === "verify" ? 14000 : 8000);
+    return () => {
+      clearTimeout(firstSay);
+      clearInterval(voiceTimer);
+      if (vibrateTimer) clearInterval(vibrateTimer);
+      try { navigator.vibrate?.(0); } catch {}
+    };
+  }, [soundLevel, muted, webSound, currentTaskId, userName, isNativeApp, speakWakeUp, speakVerification]);
+
+  // عدّاد الرنين + التصعيد (محسوب من الساعة حتى لا يتأخر في الخلفية)
+  useEffect(() => {
+    if (!isRingingStage(alarmStage)) return;
+    const tick = () => {
+      const elapsed = Math.floor((Date.now() - ringStartRef.current) / 1000);
+      setTimeSinceRinging(elapsed);
+      const next = stageForElapsed(elapsed, isDemo && fastMode);
+      if (next !== alarmStage) {
+        setAlarmStage(next);
+        if (!isDemo && !isNativeApp) {
+          navigator.serviceWorker?.controller?.postMessage({ type: "TRIGGER_ALARM", name: userName, stage: next });
+        }
+      }
+    };
+    const first = setTimeout(tick, 0);
+    const id = setInterval(tick, 1000);
+    return () => {
+      clearTimeout(first);
+      clearInterval(id);
+    };
+  }, [alarmStage, isDemo, fastMode, isNativeApp, userName]);
+
+  // انتهاء الغفوة ← رنين من جديد
+  useEffect(() => {
+    if (alarmStage !== "snoozed") return;
+    const check = () => {
+      if (Date.now() < snoozeUntil) return;
+      ringStartRef.current = Date.now();
+      setTimeSinceRinging(0);
+      setSnoozeUntil(0);
+      setAlarmStage("ringing");
+      if (!isNativeApp) void enforceRinging();
+    };
+    const id = setInterval(check, 500);
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearInterval(id);
+      document.removeEventListener("visibilitychange", check);
+    };
+  }, [alarmStage, snoozeUntil, isNativeApp]);
+
+  // حفظ الجلسة: إعادة التحميل أثناء المنبه لا تُسكته
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      if (isDemo || isNativeApp || alarmStage === "idle" || alarmStage === "completed") {
+        localStorage.removeItem(SESSION_KEY);
+        return;
+      }
+      const session: AlarmSession = {
+        stage: alarmStage,
+        startedAt: ringStartRef.current,
+        firstRingAt: firstRingRef.current || ringStartRef.current,
+        snoozeCount,
+        snoozeUntil,
+        verificationIndex: currentVerificationIndex,
+      };
+      localStorage.setItem(SESSION_KEY, JSON.stringify(session));
+    } catch {}
+  }, [hydrated, isDemo, isNativeApp, alarmStage, snoozeCount, snoozeUntil, currentVerificationIndex]);
+
+  // تعديل الوقت/الأيام والمنبه مضبوط: احفظ وأبلغ الـ SW (نسخة المتصفح)
+  useEffect(() => {
+    if (!hydrated || isNativeApp || !isAlarmActive) return;
+    const id = setTimeout(() => {
+      saveAlarmSettings(userName, alarmTime, selectedDays, durationDays);
+      navigator.serviceWorker?.controller?.postMessage({
+        type: "SET_ALARM",
+        time: alarmTime,
+        name: userName,
+        days: selectedDays,
+        duration: durationDays,
+        startDate: alarmStartDate,
+        lang: language,
+        keepLastFired: true,
+      });
+    }, 1500);
+    return () => clearTimeout(id);
+  }, [hydrated, isNativeApp, isAlarmActive, userName, alarmTime, selectedDays, durationDays, alarmStartDate, language]);
 
   const handleSetAlarm = async () => {
+    siren().prime(); // داخل لمسة المستخدم حتى يُسمح بالصوت وقت المنبه
     if (!userName.trim()) {
       alert(language === "ar" ? "الرجاء إدخال اسمك أولاً" : "Please enter your name first");
       return;
@@ -1909,10 +1885,7 @@ export default function Page() {
     // يُسلَّح المنبه في النظام فوراً، ثم نعرض معالج الأذونات لإكمال القوة الكاملة.
     const crit = await checkCritical();
     const startDate = new Date().toISOString();
-    localStorage.setItem("hatsally-user-name", userName);
-    localStorage.setItem("hatsally-alarm-time", alarmTime);
-    localStorage.setItem("hatsally-alarm-days", JSON.stringify(selectedDays));
-    localStorage.setItem("hatsally-alarm-duration", durationDays === 'forever' ? 'forever' : String(durationDays));
+    saveAlarmSettings(userName, alarmTime, selectedDays, durationDays);
     localStorage.setItem("hatsally-alarm-start-date", startDate);
     localStorage.setItem("hatsally-alarm-active", "true");
     // تسليح جديد = يوم جديد: امسح علامة الرنين السابق حتى يرنّ اليوم لو أعيد الضبط
@@ -1960,125 +1933,75 @@ export default function Page() {
       try {
         new Notification(language === "ar" ? "✅ تم ضبط منبه هتصلي" : "✅ HatSally alarm set", {
           body: language === "ar" ? `سيوقظك المنبه الساعة ${alarmTime} يا ${userName} - ${selectedDays.length===7? t.everyday : selectedDays.length+' أيام'} - ${durationDays==='forever'? t.forever : durationDays+' يوم'}` : `Alarm will wake you at ${alarmTime}, ${userName}`,
-          icon: "/icons/icon-192.png",
+          icon: "/icons/icon-192x192.png",
         });
       } catch {}
     }
   };
 
+  const stopCamera = () => {
+    streamRef.current?.getTracks().forEach((track) => track.stop());
+    streamRef.current = null;
+    setIsCameraOpen(false);
+    setCameraStreamActive(false);
+  };
+
   const handleWakeUp = () => {
-    // المطلوب: الصوت يعمل حتى تسجيل الثلاث صور - لا نوقف الصوت
-    // فقط نوقف escalation timer لكن نبقي صوت التنبيه والنداء مستمر
-    if (escalationIntervalRef.current) {
-      clearInterval(escalationIntervalRef.current);
-      escalationIntervalRef.current = null;
-    }
-    // لا نستدعي stopAllSounds هنا - الصوت مستمر
-    // نوقف فقط speechInterval القديم ونبدأ verification loop
-    if (speechIntervalRef.current) {
-      clearInterval(speechIntervalRef.current);
-      speechIntervalRef.current = null;
-    }
+    // الصوت لا يتوقف: ينتقل إلى نغمة التحقق حتى تكتمل الصور الثلاث
+    if (alarmStage === "snoozed" && isNativeApp) void startNativeRinging();
+    setSnoozeUntil(0);
     setAlarmStage("verification");
     setCurrentVerificationIndex(0);
     setVerificationAttempts(0);
+    setCapturedImage(null);
     setAiResult(null);
-    // فتح الكاميرا تلقائياً للمهمة الأولى (داخل سياق ضغطة المستخدم فيُقبل طلب الصلاحية)
+    // فتح الكاميرا تلقائياً للمهمة الأولى (داخل ضغطة المستخدم فيُقبل طلب الصلاحية)
     void openCamera(verificationTasks[0]?.id);
-    // بدء نداء التحقق بصوت رجل مستمر
-    if (userName) {
-      speakVerification("water", userName);
-      // استمرار النداء كل 10 ثواني حتى يكمل التحقق
-      verificationSpeechRef.current = setInterval(() => {
-        const taskId = verificationTasks[currentVerificationIndex]?.id || "water";
-        if (userName) speakVerification(taskId, userName);
-        playGentleToneForVerification();
-      }, 10000) as any;
-    }
   };
 
   const handleSnooze = () => {
-    if (snoozeCount >= 1) {
-      // No more snooze allowed - make it harder
-      if (language === "ar") alert("تم استخدام الغفوة! لا يمكن إغلاقه إلا بالتصوير!");
-      else alert("Snooze used! Only photo verification stops it!");
-      // Intensify sound
-      playExtremeSounds();
-      if ("vibrate" in navigator) navigator.vibrate([200,100,200,100,500]);
-      return;
-    }
-    setSnoozeCount(prev => prev+1);
-    stopAllSounds();
-    if (verificationSpeechRef.current) {
-      clearInterval(verificationSpeechRef.current);
-      verificationSpeechRef.current = null;
-    }
-    setAlarmStage("idle");
-    setTimeSinceRinging(0);
-    setSnoozeHoldProgress(0);
-    setIsHoldingSnooze(false);
-    setTimeout(() => {
-      triggerAlarm();
-    }, fastMode ? 10000 : 5 * 60 * 1000);
-  };
-
-  const handleSnoozeHoldStart = () => {
-    if (snoozeCount >= 1) {
-      handleSnooze();
-      return;
-    }
-    setIsHoldingSnooze(true);
-    setSnoozeHoldProgress(0);
-    const startTime = Date.now();
-    const duration = 3000; // 3 seconds hold
-    if (snoozeHoldRef.current) clearInterval(snoozeHoldRef.current);
-    snoozeHoldRef.current = setInterval(() => {
-      const elapsed = Date.now() - startTime;
-      const progress = Math.min(100, (elapsed / duration) * 100);
-      setSnoozeHoldProgress(progress);
-      if (elapsed >= duration) {
-        if (snoozeHoldRef.current) clearInterval(snoozeHoldRef.current);
-        setIsHoldingSnooze(false);
-        setSnoozeHoldProgress(0);
-        handleSnooze();
-      }
-    }, 50) as any;
-  };
-
-  const handleSnoozeHoldEnd = () => {
-    if (snoozeHoldRef.current) {
-      clearInterval(snoozeHoldRef.current);
-      snoozeHoldRef.current = null;
-    }
-    setIsHoldingSnooze(false);
-    setSnoozeHoldProgress(0);
+    if (snoozeCount >= MAX_SNOOZES) return;
+    const duration = snoozeDurationMs(isDemo && fastMode);
+    silence();
+    snoozedAtRef.current = Date.now();
+    setSnoozeCount((count) => count + 1);
+    setSnoozeUntil(Date.now() + duration);
+    setAlarmStage("snoozed");
+    // المحرك الأصلي هو من يعيد الرنين حتى لو أُغلق التطبيق
+    if (isNativeApp) void snoozeNativeAlarm(Math.round(duration / 1000));
   };
 
   // تنزيل مباشر من نفس الموقع: لا فتح GitHub ولا تحويل المستخدم لصفحة أخرى.
   const handleDownloadAPK = async () => {
-    if (isIosDevice() && !isNativeApp) {
-      setShowDownloadModal(true);
-      return;
-    }
+    if (isNativeApp) return;
+    // النافذة أولاً: فيها حالة التنزيل وخطوات التثبيت (وتعليمات آيفون)
+    setShowDownloadModal(true);
+    if (isIosDevice()) return;
     setApkError(null);
+    setApkDownloaded(false);
     setApkDownloading(true);
-    setApkProgress(100);
     try {
+      const res = await fetch("/downloads/hatsally.apk", { method: "HEAD", cache: "no-store" });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
       const link = document.createElement("a");
       link.href = "/downloads/hatsally.apk";
       link.download = "hatsally.apk";
-      link.rel = "noopener";
       document.body.appendChild(link);
       link.click();
       link.remove();
-      setApkDownloaded(true);
-      if ("vibrate" in navigator) navigator.vibrate([100, 50, 200]);
+      setApkDownloaded(true); // «بدأ التنزيل» — المتصفح لا يخبرنا بانتهائه
     } catch (error) {
       console.error("Direct APK download failed", error);
       setApkError(t.apkError);
     } finally {
       setApkDownloading(false);
     }
+  };
+
+  const closeDownloadModal = () => {
+    setShowDownloadModal(false);
+    setApkDownloaded(false);
+    setApkError(null);
   };
 
   const handleInstallApp = async () => {
@@ -2122,13 +2045,6 @@ export default function Page() {
           localStorage.setItem("hatsally-installed", "true");
         }
       }
-      if (navigator.serviceWorker?.controller) {
-        navigator.serviceWorker?.controller.postMessage({
-          type: "SET_ALARM",
-          time: alarmTime,
-          name: userName,
-        });
-      }
       if ("vibrate" in navigator) {
         navigator.vibrate([100, 50, 100, 50, 200]);
       }
@@ -2143,8 +2059,8 @@ export default function Page() {
           try {
             new Notification(language === "ar" ? "🎉 تم تثبيت هتصلي على هاتفك!" : "🎉 HatSally installed!", {
               body: language === "ar" ? `المنبه الآن مثبت وسيوقظك الساعة ${alarmTime} يا ${userName}` : `Alarm installed and will wake you at ${alarmTime}, ${userName}`,
-              icon: "/icons/icon-192.png",
-              badge: "/icons/icon-192.png",
+              icon: "/icons/icon-192x192.png",
+              badge: "/icons/icon-192x192.png",
             });
           } catch {}
         }, 1000);
@@ -2327,62 +2243,36 @@ export default function Page() {
         const nextIndex = currentVerificationIndex + 1;
         setCurrentVerificationIndex(nextIndex);
         setVerificationAttempts(0);
-        // نطق تشجيعي للخطوة التالية
+        // النداء للخطوة الجديدة يأتي من تأثير «النداء بالاسم»
         const nextTaskId = verificationTasks[nextIndex]?.id || "prayer";
-        if (userName) {
-          setTimeout(() => speakVerification(nextTaskId, userName), 500);
-        }
-        // تحديث interval النداء للخطوة الجديدة
-        if (verificationSpeechRef.current) {
-          clearInterval(verificationSpeechRef.current);
-          verificationSpeechRef.current = setInterval(() => {
-            const tid = verificationTasks[nextIndex]?.id || nextTaskId;
-            if (userName) speakVerification(tid, userName);
-            playGentleToneForVerification();
-          }, 10000) as any;
-        }
         // فتح الكاميرا تلقائياً للخطوة التالية (بالعدسة المناسبة: أمامية للوجه/خلفية للباقي)
         void openCamera(nextTaskId as VerificationId);
       } else {
         // اكتملت كل المهام - الآن فقط نوقف الصوت
-        if (verificationSpeechRef.current) {
-          clearInterval(verificationSpeechRef.current);
-          verificationSpeechRef.current = null;
-        }
-        if (speechIntervalRef.current) {
-          clearInterval(speechIntervalRef.current);
-          speechIntervalRef.current = null;
-        }
-        stopOscillatorsOnly();
-        if ("speechSynthesis" in window) { try { window.speechSynthesis.cancel(); } catch {} }
-        void stopNativeSpeech();
-        // انتهى الفرض: إرجاع الصوت وتحرير قفل الشاشة
+        completedAtRef.current = Date.now();
+        silence();
+        // إرجاع مستوى الصوت وتحرير قفل الشاشة وإيقاف الرنين الأصلي
         void relaxAfterRinging();
         setAlarmStage("completed");
-        // بعد الاكتمال: يبقى المنبه مسلحاً دائماً - الفحص الدوري هو من ينهي المدد المحدودة عند انتهائها
-        // (الخلل القديم كان يقتل منبه 7/14/30 يوم بعد أول رنين!)
-        setIsAlarmActive(true);
-        localStorage.setItem("hatsally-alarm-active", "true");
-        // أعد تسليح المحرك الأصلي للموعد القادم (مع إبقاء علامة «رنّ اليوم»)
-        void armNativeEngine({ keepLastFired: true });
-        if (navigator.serviceWorker?.controller) {
-          navigator.serviceWorker?.controller.postMessage({ type: "ALARM_COMPLETED", name: userName });
+        if (!isDemo) {
+          // يبقى المنبه مسلحاً - الفحص الدوري هو من ينهي المدد المحدودة
+          setIsAlarmActive(true);
+          localStorage.setItem("hatsally-alarm-active", "true");
+          void armNativeEngine({ keepLastFired: true });
         }
-        // صوت نجاح - صوت رجل
-        {
-          const successText = language === "ar" ? `تقبل الله يا ${userName}! أحسنت الوضوء والاستيقاظ! بصوت رجل!` : `May Allah accept ${userName}! Well done! Male voice!`;
+        navigator.serviceWorker?.controller?.postMessage({ type: "ALARM_COMPLETED", name: userName });
+        if (!muted) {
+          const successText = language === "ar" ? `تقبل الله يا ${userName}! أحسنت الوضوء والاستيقاظ!` : `May Allah accept ${userName}! Well done!`;
           if (isNativeApp) {
-            if (!isMuted) void nativeSpeak(successText, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
-          } else if (!isMuted && "speechSynthesis" in window) {
-          const ut = new SpeechSynthesisUtterance(successText);
-          ut.lang = language === "ar" ? "ar-SA" : "en-US";
-          ut.pitch = 0.42; // Low male pitch
-          ut.rate = 0.88;
-          ut.volume = 1;
-          const bestMale = getBestMaleVoice(language === "ar" ? "ar" : "en");
-          if (bestMale) ut.voice = bestMale;
-          console.log(`🎙️ [Male Voice v5] Success using: ${bestMale?.name} pitch ${ut.pitch}`);
-          window.speechSynthesis.speak(ut);
+            void nativeSpeak(successText, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
+          } else if ("speechSynthesis" in window) {
+            const ut = new SpeechSynthesisUtterance(successText);
+            ut.lang = language === "ar" ? "ar-SA" : "en-US";
+            ut.pitch = 0.42;
+            ut.rate = 0.88;
+            const bestMale = getBestMaleVoice(language === "ar" ? "ar" : "en");
+            if (bestMale) ut.voice = bestMale;
+            window.speechSynthesis.speak(ut);
           }
         }
       }
@@ -2391,6 +2281,8 @@ export default function Page() {
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
+    setCameraPermissionError(false);
+    setAiResult(null);
     const reader = new FileReader();
     reader.onload = async (ev) => {
       const dataUrl = ev.target?.result as string;
@@ -2401,46 +2293,71 @@ export default function Page() {
     reader.readAsDataURL(file);
   };
 
-  const resetAlarm = () => {
-    stopAllSounds();
+  const resetRingState = () => {
+    completedAtRef.current = Date.now();
+    silence();
     void relaxAfterRinging();
-    if (verificationSpeechRef.current) {
-      clearInterval(verificationSpeechRef.current);
-      verificationSpeechRef.current = null;
-    }
-    if (snoozeHoldRef.current) {
-      clearInterval(snoozeHoldRef.current);
-      snoozeHoldRef.current = null;
-    }
+    stopCamera();
     setAlarmStage("idle");
-    setIsAlarmActive(false);
     setTimeSinceRinging(0);
     setSnoozeCount(0);
-    setSnoozeHoldProgress(0);
-    setIsHoldingSnooze(false);
-    setVerificationTasks((prev) => prev.map((t) => ({ ...t, completed: false, image: null })));
+    setSnoozeUntil(0);
+    setVerificationTasks((prev) => prev.map((task) => ({ ...task, completed: false, image: null })));
     setCurrentVerificationIndex(0);
     setVerificationAttempts(0);
     setAiAnalyzing(false);
     setAiResult(null);
     setCapturedImage(null);
-    setIsCameraOpen(false);
     setCameraPermissionError(false);
-    setCameraStreamActive(false);
+  };
+
+  const endDemo = () => {
+    resetRingState();
+    setIsDemo(false);
+  };
+
+  /** إغلاق شاشة النجاح — المنبه يبقى مضبوطاً لموعده القادم. */
+  const dismissSuccess = () => {
+    setAlarmStage("idle");
+    setIsDemo(false);
+  };
+
+  const startDemo = () => {
+    siren().prime();
+    if (!userName) setUserName(language === "ar" ? "أحمد" : "Ahmed");
+    triggerAlarm({ demo: true });
+  };
+
+  const handleCancelAlarm = () => {
+    if (!window.confirm(language === "ar" ? "إلغاء منبه الصلاة؟ لن يرنّ حتى تضبطه من جديد." : "Turn off the prayer alarm? It won't ring until you set it again.")) return;
+    resetRingState();
+    setIsAlarmActive(false);
     localStorage.setItem("hatsally-alarm-active", "false");
     try { localStorage.removeItem("hatsally-last-fired"); } catch {}
     // إلغاء الجدولة + إيقاف الحارس + إزالة الإشعار المثبت
     void cancelNativeAlarm().then(() => setNativeState(null));
-    if (navigator.serviceWorker?.controller) {
-      navigator.serviceWorker?.controller.postMessage({ type: "CLEAR_ALARM" });
-    }
-    if (escalationIntervalRef.current) clearInterval(escalationIntervalRef.current);
-    if (speechIntervalRef.current) clearInterval(speechIntervalRef.current);
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((t) => t.stop());
-      streamRef.current = null;
-    }
+    navigator.serviceWorker?.controller?.postMessage({ type: "CLEAR_ALARM" });
   };
+
+  const handleConfirmCapture = () => {
+    if (aiResult && !aiResult.valid) {
+      // تأكيد يدوي فقط عند ثقة ≥30 أو بعد محاولتين، وإلا إعادة تحليل
+      if (aiResult.confidence >= 30 || verificationAttempts >= 2) {
+        void confirmCapture(true);
+        return;
+      }
+      setAiResult(null);
+    }
+    void confirmCapture(false);
+  };
+
+  const attachVideo = useCallback((el: HTMLVideoElement | null) => {
+    videoRef.current = el;
+    if (el && streamRef.current && el.srcObject !== streamRef.current) {
+      el.srcObject = streamRef.current;
+      el.play().catch(() => {});
+    }
+  }, []);
 
   const formatTimeSince = (seconds: number) => {
     const m = Math.floor(seconds / 60);
@@ -2453,7 +2370,7 @@ export default function Page() {
   const bgSecondary = isDark ? "bg-white/[0.02]" : "bg-zinc-900/[0.02]";
   const borderColor = isDark ? "border-white/[0.06]" : "border-zinc-900/[0.06]";
   const glassClass = isDark ? "glass" : "glass bg-white/60 backdrop-blur-xl border border-zinc-900/5";
-  const glassDarkClass = isDark ? "glass-dark" : "glass-dark bg-white/90 backdrop-blur-xl border border-zinc-900/5 shadow-xl";
+  const glassDarkClass = isDark ? "glass-dark" : "bg-white/95 backdrop-blur-xl border border-zinc-900/5 shadow-xl";
   const textMuted = isDark ? "text-white/60" : "text-zinc-600";
   const textFaint = isDark ? "text-white/40" : "text-zinc-500";
   const textFaint2 = isDark ? "text-white/30" : "text-zinc-400";
@@ -2480,10 +2397,10 @@ export default function Page() {
             </div>
           </div>
           <div className="flex items-center gap-2">
-            <a href="/downloads/hatsally.apk" download="hatsally.apk" className="px-4 py-2 rounded-full bg-white text-emerald-700 font-bold text-xs hover:bg-white/90 transition flex items-center gap-1.5">
+            <button onClick={() => void handleDownloadAPK()} className="px-4 py-2 rounded-full bg-white text-emerald-700 font-bold text-xs hover:bg-white/90 transition flex items-center gap-1.5">
               <Download className="w-3.5 h-3.5" />
               {language === "ar" ? "تحميل APK" : "Download APK"}
-            </a>
+            </button>
             <button
               onClick={() => {
                 setShowInstallBanner(false);
@@ -2519,7 +2436,7 @@ export default function Page() {
                 {justUpdated && <span className="w-2 h-2 bg-green-400 rounded-full animate-ping" />}
               </p>
               <p className="text-xs opacity-90">
-                {updateInfo.message} - {language === "ar" ? "صوت رجل محسن وذكاء أفضل!" : "Improved male voice & better AI!"}
+                {updateInfo.message}
               </p>
             </div>
           </div>
@@ -2548,14 +2465,14 @@ export default function Page() {
 
       {/* Header */}
       <header className={`relative z-50 border-b ${borderColor} ${isDark ? "bg-black/20" : "bg-white/70"} backdrop-blur-xl sticky top-0`}>
-        <div className="max-w-7xl mx-auto px-6 py-4 flex items-center justify-between">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
               <Moon className="w-6 h-6 text-white" />
             </div>
             <div>
-              <h1 className="text-xl font-black tracking-tight">{t.appName}</h1>
-              <p className={`text-[11px] ${textFaint} -mt-1 tracking-widest`}>{t.appSub.toUpperCase()}</p>
+              <p className="text-base sm:text-xl font-black tracking-tight whitespace-nowrap">{t.appName}</p>
+              <p className={`hidden sm:block text-[11px] ${textFaint} -mt-1 tracking-widest`}>{t.appSub.toUpperCase()}</p>
             </div>
             {isInstalled && <span className="hidden md:inline-flex ml-2 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 text-[10px] font-bold">{t.installedShort}</span>}
           </div>
@@ -2577,7 +2494,11 @@ export default function Page() {
             >
               {isDark ? <Sun className="w-4 h-4" /> : <Moon className="w-4 h-4" />}
             </button>
-            <button onClick={() => setIsMuted(!isMuted)} className={`w-9 h-9 rounded-full ${glassClass} flex items-center justify-center hover:bg-white/10 transition`}>
+            <button
+              onClick={() => setIsMuted(!isMuted)}
+              aria-pressed={isMuted}
+              title={language === "ar" ? "كتم صوت التجربة (لا يكتم المنبه الحقيقي)" : "Mute demo sounds (never mutes the real alarm)"}
+              className={`w-9 h-9 rounded-full ${glassClass} flex items-center justify-center hover:bg-white/10 transition`}>
               <Volume2 className={`w-4 h-4 ${isMuted ? "opacity-30" : ""}`} />
             </button>
             {isInstalled ? (
@@ -2601,14 +2522,14 @@ export default function Page() {
       {/* Hero Section */}
       <section className="relative z-10 max-w-7xl mx-auto px-6 pt-12 pb-20 lg:pt-20 lg:pb-32">
         <div className="grid lg:grid-cols-2 gap-12 lg:gap-8 items-center">
-          <div className={`order-2 lg:order-1 ${isRTL ? "text-right" : "text-left"}`}>
+          <div className={`order-1 ${isRTL ? "text-right" : "text-left"}`}>
             <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full ${isDark ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300" : "bg-emerald-50 border-emerald-200 text-emerald-700"} border text-xs font-medium mb-6`}>
               <Sparkles className="w-3.5 h-3.5" />
               {isInstalled ? t.taglineInstalled : t.taglineReady}
               <span className="w-1 h-1 bg-emerald-400 rounded-full animate-pulse" />
             </div>
 
-            <h1 className="text-[2.5rem] lg:text-[3.5rem] font-black leading-[0.95] tracking-tight mb-6">
+            <h1 className="text-[2.1rem] sm:text-[2.5rem] lg:text-[3.5rem] font-black leading-[1.15] tracking-tight mb-6">
               {t.heroTitle1}
               <br />
               <span className="bg-gradient-to-l from-emerald-500 via-teal-500 to-emerald-600 bg-clip-text text-transparent">{t.heroTitle2}</span>
@@ -2629,7 +2550,7 @@ export default function Page() {
               ))}
             </div>
 
-            <div className="flex flex-col sm:flex-row gap-3">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 whitespace-nowrap">
               <button
                 onClick={() => { if (isInstalled) setShowDownloadModal(true); else void handleDownloadAPK(); }}
                 className="group relative flex items-center justify-center gap-2 px-8 py-4 rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 text-black font-bold text-[15px] shadow-[0_0_30px_rgba(16,185,129,0.3)] hover:shadow-[0_0_40px_rgba(16,185,129,0.5)] transition-all hover:scale-[1.02] active:scale-[0.98]"
@@ -2658,29 +2579,17 @@ export default function Page() {
               </button>
             </div>
 
-            <div className="mt-10 flex items-center gap-6">
-              <div className="flex -space-x-2 space-x-reverse">
-                {[1, 2, 3, 4].map((i) => (
-                  <div key={i} className="w-9 h-9 rounded-full border-2 border-[#060e0d] bg-gradient-to-br from-zinc-700 to-zinc-900 flex items-center justify-center text-[11px] font-bold text-white">
-                    {["أحمد", "محمد", "عمر", "يوسف"][i - 1][0]}
-                  </div>
-                ))}
-                <div className="w-9 h-9 rounded-full border-2 border-[#060e0d] bg-emerald-500 flex items-center justify-center text-[11px] font-bold text-black">+2k</div>
-              </div>
-              <div className="text-sm">
-                <div className="flex items-center gap-1">
-                  {[1, 2, 3, 4, 5].map((i) => (
-                    <Star key={i} className="w-3.5 h-3.5 fill-amber-400 text-amber-400" />
-                  ))}
-                  <span className="mr-1 font-bold">4.9</span>
-                </div>
-                <p className={`${textFaint} text-xs mt-0.5`}>{language === "ar" ? "مثبت على أكثر من 2,000 هاتف" : "Installed on 2000+ phones"}</p>
-              </div>
-            </div>
+            <figure className={`mt-10 max-w-[520px] rounded-3xl border p-5 ${isDark ? "border-emerald-500/20 bg-emerald-500/[0.05]" : "border-emerald-200 bg-emerald-50/70"}`}>
+              <blockquote className="quran text-xl leading-[2.3]" dir="rtl" lang="ar">
+                ﴿{VERSES.dawnRecitation.ar}﴾
+              </blockquote>
+              {language === "en" && <p className={`mt-2 text-sm ${textMuted}`}>{VERSES.dawnRecitation.en}</p>}
+              <figcaption className={`mt-1 text-xs ${textFaint}`}>{language === "ar" ? "الإسراء: ٧٨" : "Al-Isra 17:78"}</figcaption>
+            </figure>
           </div>
 
           {/* Phone Mockup */}
-          <div className="order-1 lg:order-2 flex justify-center lg:justify-end relative">
+          <div className="order-2 hidden sm:flex justify-center lg:justify-end relative">
             <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-[400px] h-[600px] bg-gradient-to-b from-emerald-500/20 to-teal-500/10 rounded-[3rem] blur-[60px]" />
             <div className="relative animate-float">
               <div className="relative w-[320px] h-[680px] bg-gradient-to-b from-zinc-800 to-black rounded-[3.2rem] p-[10px] shadow-[0_0_0_1px_rgba(255,255,255,0.1),0_20px_60px_rgba(0,0,0,0.6),0_0_80px_rgba(16,185,129,0.15)]">
@@ -2689,7 +2598,7 @@ export default function Page() {
                     <div className="w-16 h-1 bg-white/10 rounded-full" />
                   </div>
                   <div className="h-11 flex items-center justify-between px-7 pt-2 text-[13px] font-medium z-10 text-white">
-                    <span className="font-mono">{currentTime.toLocaleTimeString(language === "ar" ? "ar-EG" : "en-US", { hour: "2-digit", minute: "2-digit" })}</span>
+                    <span className="font-mono">{currentTime?.toLocaleTimeString(language === "ar" ? "ar-EG" : "en-US", { hour: "2-digit", minute: "2-digit" })}</span>
                     <div className="flex items-center gap-1.5">
                       <Signal className="w-4 h-4" />
                       <Wifi className="w-4 h-4" />
@@ -2784,6 +2693,48 @@ export default function Page() {
           </div>
         </div>
       </section>
+
+      {/* مكتبة: المصحف والأربعون والأذكار */}
+      <section id="library" className="relative z-10 max-w-7xl mx-auto px-6 pb-16">
+        <div className="grid gap-4 sm:grid-cols-3">
+          {[
+            {
+              key: "quran",
+              icon: "📖",
+              title: language === "ar" ? "القرآن الكريم" : "The Holy Quran",
+              text: language === "ar" ? "مصحف كامل برواية حفص مع ترجمة إنجليزية، ويعمل بدون إنترنت" : "The full Quran (Hafs) with English translation, offline",
+              open: () => setReader("quran"),
+              tone: isDark ? "from-emerald-500/20 to-teal-500/5 border-emerald-500/25" : "from-emerald-50 to-white border-emerald-200",
+            },
+            {
+              key: "nawawi",
+              icon: "📜",
+              title: language === "ar" ? "الأربعون النووية" : "An-Nawawi's Forty",
+              text: language === "ar" ? "اثنان وأربعون حديثاً جامعاً مع الترجمة" : "Forty-two essential hadiths with translation",
+              open: () => setReader("nawawi"),
+              tone: isDark ? "from-amber-500/20 to-orange-500/5 border-amber-500/25" : "from-amber-50 to-white border-amber-200",
+            },
+            {
+              key: "dhikr",
+              icon: "📿",
+              title: language === "ar" ? "أذكار الصباح والمساء" : "Morning & evening adhkar",
+              text: language === "ar" ? "مع عدّاد تسبيح يحفظ تقدّمك" : "With a tasbih counter that keeps your progress",
+              open: () => setShowDhikr(true),
+              tone: isDark ? "from-indigo-500/20 to-violet-500/5 border-indigo-500/25" : "from-indigo-50 to-white border-indigo-200",
+            },
+          ].map((item) => (
+            <button key={item.key} onClick={item.open} className={`group flex items-center gap-4 rounded-3xl border bg-gradient-to-br p-5 text-start transition hover:-translate-y-0.5 sm:flex-col sm:items-start ${item.tone}`}>
+              <span className="text-3xl" aria-hidden>{item.icon}</span>
+              <span>
+                <span className="block text-base font-black">{item.title}</span>
+                <span className={`mt-1 block text-xs leading-relaxed ${textMuted}`}>{item.text}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+      </section>
+
+      <SeasonSection language={language} dark={isDark} />
 
       {/* How it works */}
       <section className={`relative z-10 border-y ${borderColor} ${bgSecondary} backdrop-blur`}>
@@ -3060,15 +3011,12 @@ export default function Page() {
               </div>
 
               <div className="grid grid-cols-2 gap-3">
-                <button onClick={handleSetAlarm} disabled={isAlarmActive} className={`h-12 rounded-2xl ${glassClass} font-bold text-sm disabled:opacity-50 hover:bg-white/10 transition flex items-center justify-center gap-2`}>
+                <button onClick={handleSetAlarm} className={`h-12 rounded-2xl ${glassClass} font-bold text-sm hover:bg-white/10 transition flex items-center justify-center gap-2`}>
                   <AlarmClock className="w-4 h-4" />
-                  {isAlarmActive ? (language === "ar" ? "مضبوط" : "Set") : t.setOnly}
+                  {isAlarmActive ? (language === "ar" ? "تحديث المنبه" : "Update alarm") : t.setOnly}
                 </button>
                 <button
-                  onClick={() => {
-                    if (!userName) setUserName(language === "ar" ? "أحمد" : "Ahmed");
-                    setTimeout(() => triggerAlarm({ demo: true }), 300);
-                  }}
+                  onClick={startDemo}
                   className={`h-12 rounded-2xl ${isDark ? "bg-white/10" : "bg-zinc-900 text-white"} font-bold text-sm hover:bg-white/15 transition flex items-center justify-center gap-2`}
                 >
                   <Play className="w-4 h-4" />
@@ -3089,6 +3037,9 @@ export default function Page() {
                     </p>
                     <p className="text-xs mt-1 opacity-90">⏱ {renderNextRing()}</p>
                   </div>
+                  <button onClick={handleCancelAlarm} className="shrink-0 rounded-full border border-red-500/30 px-3 py-1.5 text-[11px] font-bold text-red-500 hover:bg-red-500/10">
+                    {language === "ar" ? "إلغاء المنبه" : "Turn off"}
+                  </button>
                 </div>
               )}
 
@@ -3153,7 +3104,7 @@ export default function Page() {
                         <div>Last fired: {nativeState.lastFiredKey || "—"}</div>
                         <div>Duration: {nativeState.durationDays === -1 ? "forever" : nativeState.durationDays}</div>
                         <div>Start: {nativeState.startMillis ? new Date(nativeState.startMillis).toISOString() : "—"}</div>
-                        <div>Now: {currentTime.toISOString()}</div>
+                        <div>Now: {currentTime?.toISOString()}</div>
                         <div>Timezone: {Intl.DateTimeFormat().resolvedOptions().timeZone}</div>
                       </div>
                     </details>
@@ -3201,75 +3152,21 @@ export default function Page() {
                 </div>
               )}
 
-              {(alarmStage === "ringing" || alarmStage === "annoying" || alarmStage === "extreme") && (
-                <div className={`p-5 rounded-2xl border transition-all ${alarmStage === "extreme" ? "bg-red-500/10 border-red-500/30 animate-shake-intense" : alarmStage === "annoying" ? "bg-amber-500/10 border-amber-500/30 animate-shake" : isDark ? "bg-emerald-500/10 border-emerald-500/20" : "bg-emerald-50 border-emerald-200"}`}>
-                  <div className="flex items-center justify-between mb-3">
-                    <span className="text-sm font-bold flex items-center gap-2">
-                      <Timer className="w-4 h-4" />
-                      {alarmStage === "ringing" && t.ringingNow}
-                      {alarmStage === "annoying" && t.annoyingMode}
-                      {alarmStage === "extreme" && t.nightmareMode}
-                    </span>
-                    <span className={`font-mono text-xs px-2 py-1 rounded-full ${isDark ? "bg-black/40" : "bg-zinc-900/10"}`}>{formatTimeSince(timeSinceRinging)}</span>
-                  </div>
-                  <div className={`w-full h-2 ${isDark ? "bg-black/40" : "bg-zinc-900/10"} rounded-full overflow-hidden mb-3`}>
-                    <div className={`h-full transition-all duration-1000 ${alarmStage === "extreme" ? "bg-red-400" : alarmStage === "annoying" ? "bg-amber-400" : "bg-emerald-400"}`} style={{ width: `${Math.min(100, (timeSinceRinging / (fastMode ? 30 : 600)) * 100)}%` }} />
-                  </div>
-                  <div className={`mb-3 p-2 rounded-xl ${isDark ? "bg-red-500/10 border-red-500/20" : "bg-red-50 border-red-200"} border flex items-center gap-2`}>
-                    <span className="text-[11px]">🔒</span>
-                    <p className="text-[10px] font-bold text-red-600">{t.hardToCloseTitle}</p>
-                    <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-red-500 text-white ml-auto animate-pulse">{t.cannotClose}</span>
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <button onClick={handleWakeUp} className="h-11 rounded-xl bg-white text-black font-bold text-sm hover:bg-white/90 transition shadow-lg">
-                      {t.wokeUp}
-                    </button>
-                    <div className="relative">
-                      <button 
-                        onMouseDown={handleSnoozeHoldStart}
-                        onMouseUp={handleSnoozeHoldEnd}
-                        onTouchStart={handleSnoozeHoldStart}
-                        onTouchEnd={handleSnoozeHoldEnd}
-                        onMouseLeave={handleSnoozeHoldEnd}
-                        disabled={snoozeCount >= 1}
-                        className={`w-full h-11 rounded-xl font-medium text-sm transition relative overflow-hidden flex items-center justify-center ${
-                          snoozeCount >= 1 
-                            ? "bg-red-500/20 text-red-400 border border-red-500/30 cursor-not-allowed" 
-                            : `${glassClass} hover:bg-white/10`
-                        }`}
-                      >
-                        {snoozeCount >= 1 ? t.snoozeUsed : isHoldingSnooze ? `${Math.round(snoozeHoldProgress)}%` : `${t.snooze} ${fastMode ? `10 ${t.sec}` : `5 ${t.min}`}`}
-                        {isHoldingSnooze && (
-                          <div className="absolute bottom-0 left-0 h-1 bg-emerald-400 transition-all" style={{ width: `${snoozeHoldProgress}%` }} />
-                        )}
-                      </button>
-                      {snoozeCount < 1 && !isHoldingSnooze && (
-                        <p className="text-[9px] text-center mt-1 opacity-60">{t.holdToSnooze}</p>
-                      )}
-                    </div>
-                  </div>
-                  {snoozeCount >= 1 && (
-                    <p className="text-[10px] text-red-400 font-bold mt-2 text-center animate-pulse">⚠️ {t.snoozeLimited} - {t.snoozeUsed}</p>
-                  )}
-                  <p className="text-[9px] text-center mt-2 opacity-50">🔒 {t.notificationWillReturn}</p>
-                </div>
-              )}
             </div>
           </div>
 
           {/* Phone Simulator */}
-          <div className="flex justify-center">
-            <div className={`relative w-[340px] h-[760px] bg-gradient-to-b from-zinc-800 to-black rounded-[3.2rem] p-[10px] shadow-[0_20px_80px_rgba(0,0,0,0.6)] transition-all duration-500 ${alarmStage === "extreme" ? "animate-shake-intense" : alarmStage === "annoying" ? "animate-shake" : ""}`}>
+          <div className="hidden lg:flex justify-center">
+            <div className={`relative w-[340px] h-[760px] bg-gradient-to-b from-zinc-800 to-black rounded-[3.2rem] p-[10px] shadow-[0_20px_80px_rgba(0,0,0,0.6)]`}>
               <div className="w-full h-full bg-[#080f0e] rounded-[2.6rem] overflow-hidden relative border border-white/10 flex flex-col">
                 <div className="absolute top-2 left-1/2 -translate-x-1/2 w-24 h-7 bg-black rounded-full z-30" />
                 <div className="h-12 flex items-center justify-between px-7 pt-2 text-[13px] z-20 text-white">
-                  <span className="font-mono">{currentTime.toLocaleTimeString(language === "ar" ? "ar-EG" : "en-US", { hour: "2-digit", minute: "2-digit" })}</span>
+                  <span className="font-mono">{currentTime?.toLocaleTimeString(language === "ar" ? "ar-EG" : "en-US", { hour: "2-digit", minute: "2-digit" })}</span>
                   <div className="flex items-center gap-1">
-                    <div className={`w-2 h-2 rounded-full ${alarmStage !== "idle" && alarmStage !== "completed" ? "bg-red-500 animate-pulse" : "bg-emerald-500"}`} />
+                    <div className="w-2 h-2 rounded-full bg-emerald-500" />
                   </div>
                 </div>
                 <div className="flex-1 relative overflow-hidden">
-                  {alarmStage === "idle" && (
                     <div className="absolute inset-0 p-5 flex flex-col">
                       <div className="text-center mt-2">
                         <div className="w-16 h-16 mx-auto rounded-full bg-gradient-to-br from-emerald-500/20 to-teal-600/20 border border-emerald-500/20 flex items-center justify-center mb-2">
@@ -3324,384 +3221,10 @@ export default function Page() {
                         <p className="text-[8px] text-white/30 text-center mt-2 leading-relaxed px-2">{t.duaSentence}</p>
                       </div>
                     </div>
-                  )}
-                  {(alarmStage === "ringing" || alarmStage === "annoying" || alarmStage === "extreme") && (
-                    <div className={`absolute inset-0 flex flex-col items-center justify-center p-5 text-center transition-colors ${alarmStage === "extreme" ? "bg-red-950/40" : alarmStage === "annoying" ? "bg-amber-950/30" : "bg-emerald-950/20"}`}>
-                      <div className="relative mb-5">
-                        <div className={`absolute inset-0 rounded-full ${alarmStage === "extreme" ? "bg-red-500/20" : alarmStage === "annoying" ? "bg-amber-500/20" : "bg-emerald-500/20"} animate-ping`} />
-                        <div className={`relative w-20 h-20 rounded-full flex items-center justify-center border-2 ${alarmStage === "extreme" ? "bg-red-500 border-red-400 text-white" : alarmStage === "annoying" ? "bg-amber-500 border-amber-400 text-black" : "bg-emerald-500 border-emerald-400 text-black"} shadow-2xl`}>
-                          <BellRing className={`w-10 h-10 ${alarmStage !== "ringing" ? "animate-shake" : "animate-pulse"}`} />
-                        </div>
-                      </div>
-                      <h2 className="text-lg font-black mb-1 text-white">
-                        {alarmStage === "ringing" && `${t.wakeUpName} ${userName || (language === "ar" ? "أحمد" : "Ahmed")}!`}
-                        {alarmStage === "annoying" && `${t.getUpNow} ${userName || (language === "ar" ? "أحمد" : "Ahmed")}!`}
-                        {alarmStage === "extreme" && t.wakeNow}
-                      </h2>
-                      <p className="text-xs text-white/70 mb-1">
-                        {alarmStage === "ringing" && t.fajrTime}
-                        {alarmStage === "annoying" && t.annoyingBell}
-                        {alarmStage === "extreme" && t.nightmare}
-                      </p>
-                      <p className="text-[10px] font-mono text-white/40 mb-5">
-                        {t.ringingSince} {formatTimeSince(timeSinceRinging)}
-                      </p>
-                      <div className="flex items-center justify-center gap-1 mb-6 h-5">
-                        {[...Array(12)].map((_, i) => (
-                          <div
-                            key={i}
-                            className={`w-1 rounded-full ${alarmStage === "extreme" ? "bg-red-400" : alarmStage === "annoying" ? "bg-amber-400" : "bg-emerald-400"}`}
-                            style={{
-                              height: `${20 + Math.random() * 60}%`,
-                              animation: `pulse ${0.3 + Math.random() * 0.5}s ease-in-out infinite`,
-                              animationDelay: `${i * 0.05}s`,
-                            }}
-                          />
-                        ))}
-                      </div>
-                      <div className="w-full space-y-2">
-                        <div className="p-1.5 rounded-full bg-red-500/20 border border-red-500/30 flex items-center justify-center gap-1 mb-1">
-                          <span className="text-[8px]">🔒</span>
-                          <span className="text-[8px] font-bold text-red-300">{t.cannotClose}</span>
-                        </div>
-                        <button onClick={handleWakeUp} className="w-full h-11 rounded-full bg-white text-black font-black text-xs shadow-xl active:scale-95 transition-transform flex items-center justify-center gap-1.5">
-                          <Check className="w-4 h-4" />
-                          {t.wokeUp}
-                        </button>
-                        <div className="relative">
-                          <button 
-                            onMouseDown={handleSnoozeHoldStart}
-                            onMouseUp={handleSnoozeHoldEnd}
-                            onTouchStart={handleSnoozeHoldStart}
-                            onTouchEnd={handleSnoozeHoldEnd}
-                            disabled={snoozeCount >= 1}
-                            className={`w-full h-9 rounded-full font-medium text-xs active:scale-95 transition-transform relative overflow-hidden flex items-center justify-center ${snoozeCount>=1 ? "bg-red-500/20 text-red-300 border border-red-500/30" : "glass text-white/80"}`}
-                          >
-                            {snoozeCount>=1 ? t.snoozeUsed : isHoldingSnooze ? `${Math.round(snoozeHoldProgress)}%` : `${t.snooze} ${fastMode ? `10 ${t.sec}` : `5 ${t.min}`} 💤`}
-                            {isHoldingSnooze && <div className="absolute bottom-0 left-0 h-0.5 bg-emerald-400" style={{ width: `${snoozeHoldProgress}%` }} />}
-                          </button>
-                          {snoozeCount<1 && <p className="text-[7px] text-white/40 text-center mt-1">{t.holdToSnooze}</p>}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {alarmStage === "verification" && (
-                    <div className="absolute inset-0 p-4 flex flex-col">
-                      <div className="flex items-center justify-between mb-2">
-                        <h3 className="font-bold text-xs text-white flex items-center gap-1.5">
-                          <span className="w-2 h-2 bg-red-500 rounded-full animate-pulse" />
-                          {t.proveWake}
-                        </h3>
-                        <span className="text-[10px] px-2 py-1 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/20">{currentVerificationIndex + 1} / 3</span>
-                      </div>
-                      {/* Sound continuing banner */}
-                      <div className="mb-3 p-2 rounded-xl bg-red-500/20 border border-red-500/30 flex items-center gap-2 animate-pulse">
-                        <Volume2 className="w-3.5 h-3.5 text-red-400" />
-                        <p className="text-[9px] text-red-200 font-bold">{t.verificationSoundOn}</p>
-                        <div className="ml-auto flex gap-0.5">
-                          {[...Array(6)].map((_, i) => (
-                            <div key={i} className="w-0.5 h-3 bg-red-400 rounded-full animate-pulse" style={{ animationDelay: `${i * 0.1}s` }} />
-                          ))}
-                        </div>
-                      </div>
-                      <div className="flex gap-1.5 mb-3">
-                        {verificationTasks.map((task, i) => (
-                          <div key={task.id} className={`flex-1 h-1 rounded-full transition-all ${i < currentVerificationIndex ? "bg-emerald-400" : i === currentVerificationIndex ? "bg-white animate-pulse" : "bg-white/20"}`} />
-                        ))}
-                      </div>
-                      <div className="flex-1">
-                        <div className="glass rounded-[1.2rem] p-3 border border-white/10">
-                          {(() => {
-                            const gid = verificationTasks[currentVerificationIndex]?.id;
-                            const gsrc = gid === "water" ? "/verify/water.png" : gid === "prayer" ? "/verify/prayer.png" : gid === "face" ? "/verify/face.png" : null;
-                            const glabel = gid === "water" ? (language === "ar" ? "مثال: صنبور المياه" : "Example: water tap") : gid === "prayer" ? (language === "ar" ? "مثال: المصلاة" : "Example: prayer mat") : gid === "face" ? (language === "ar" ? "مثال: وجه بعينين مفتوحتين" : "Example: face, eyes open") : "";
-                            if (!gsrc) return null;
-                            return (
-                              <div className="mb-3 flex items-center gap-3">
-                                <div className={`w-16 h-16 rounded-2xl overflow-hidden border border-emerald-400/30 animate-guide-glow shrink-0 ${gid === "face" ? "animate-face-breathe" : "animate-guide-float"}`}>
-                                  <img src={gsrc} alt={glabel} className="w-full h-full object-cover" />
-                                </div>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-[11px] font-bold text-emerald-300">{glabel}</p>
-                                  <p className="text-[10px] text-white/50 leading-relaxed mt-0.5">
-                                    {gid === "water" && (language === "ar" ? "صوّر صنبور المياه لإثبات أنك توضأت" : "Photograph the tap to prove you made wudu")}
-                                    {gid === "prayer" && (language === "ar" ? "صوّر سجادة الصلاة كدليل على الاستعداد للصلاة" : "Photograph the prayer mat as proof you're ready to pray")}
-                                    {gid === "face" && (language === "ar" ? "التقط سيلفي بعينين مفتوحتين لإثبات أنك مستيقظ" : "Take a selfie with eyes open to prove you're awake")}
-                                  </p>
-                                </div>
-                              </div>
-                            );
-                          })()}
-                          <div className="flex items-start gap-2.5">
-                            <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-black shrink-0">
-                              {verificationTasks[currentVerificationIndex]?.icon}
-                            </div>
-                            <div className="flex-1">
-                              <h4 className="font-bold text-xs text-white flex items-center gap-1.5">
-                                {verificationTasks[currentVerificationIndex]?.title}
-                                <span className="text-[8px] px-1.5 py-0.5 rounded-full bg-blue-500/20 text-blue-300 border border-blue-500/20">🤖 {t.aiPowered}</span>
-                              </h4>
-                              <p className="text-[10px] text-white/60 mt-1 leading-relaxed">{verificationTasks[currentVerificationIndex]?.subtitle}</p>
-                            </div>
-                          </div>
-                          <div className="mt-3">
-                            {cameraPermissionError ? (
-                              <div className="aspect-[4/3] rounded-xl bg-red-950/30 border-2 border-red-500/30 flex flex-col items-center justify-center gap-3 p-4 text-center">
-                                <div className="w-12 h-12 rounded-full bg-red-500/20 flex items-center justify-center">
-                                  <Camera className="w-6 h-6 text-red-400" />
-                                </div>
-                                <div>
-                                  <p className="text-xs font-bold text-red-200">
-                                    {cameraErrorCode === "busy" ? t.cameraBusy : cameraErrorCode === "missing" || cameraErrorCode === "unsupported" ? t.cameraMissing : t.cameraDenied}
-                                  </p>
-                                  <p className="text-[10px] text-white/50 mt-1">
-                                    {cameraErrorCode === "busy" ? t.cameraBusyDesc : cameraErrorCode === "missing" || cameraErrorCode === "unsupported" ? t.cameraMissingDesc : t.cameraDeniedDesc}
-                                  </p>
-                                  {(cameraErrorCode === "denied" || cameraErrorCode === "") && (
-                                    <p className="text-[9px] text-amber-300/80 mt-1.5 leading-relaxed">{t.cameraDeniedHint}</p>
-                                  )}
-                                </div>
-                                <button onClick={() => openCamera(verificationTasks[currentVerificationIndex]?.id)} className="px-4 py-2 rounded-full bg-red-500 text-white font-bold text-[11px] flex items-center gap-1.5">
-                                  <Camera className="w-3.5 h-3.5" />
-                                  {cameraErrorCode === "denied" || cameraErrorCode === "" ? t.allowCamera : t.cameraRetry}
-                                </button>
-                              </div>
-                            ) : !isCameraOpen && !capturedImage ? (
-                              <div className="aspect-[4/3] rounded-xl bg-black/50 border-2 border-dashed border-white/10 flex flex-col items-center justify-center gap-2 p-4">
-                                <div className="w-10 h-10 rounded-full bg-white/5 flex items-center justify-center">
-                                  <Camera className="w-5 h-5 text-white/40" />
-                                </div>
-                                <p className="text-[10px] text-white/40 text-center">
-                                  {language === "ar" ? "صور" : "Photograph"} {verificationTasks[currentVerificationIndex]?.title}
-                                </p>
-                                <p className="text-[8px] text-emerald-400/60 text-center px-2">
-                                  {verificationTasks[currentVerificationIndex]?.id === "water" && t.aimWater}
-                                  {verificationTasks[currentVerificationIndex]?.id === "prayer" && t.aimPrayer}
-                                  {verificationTasks[currentVerificationIndex]?.id === "face" && t.aimFace}
-                                </p>
-                                <button onClick={() => openCamera(verificationTasks[currentVerificationIndex]?.id)} className="mt-1 px-4 py-2 rounded-full bg-white text-black font-bold text-[11px] flex items-center gap-1.5 hover:bg-white/90 transition">
-                                  <Camera className="w-3.5 h-3.5" />
-                                  {t.tapToOpenCamera}
-                                </button>
-                                <label className="text-[9px] text-emerald-400 underline cursor-pointer mt-1">
-                                  {t.uploadFromGallery}
-                                  <input id={`file-input-${verificationTasks[currentVerificationIndex]?.id}`} type="file" accept="image/*" className="hidden" onChange={handleFileUpload} />
-                                </label>
-                              </div>
-                            ) : isCameraOpen && !capturedImage ? (
-                              <div className="space-y-2">
-                                <div className="aspect-[4/3] rounded-xl overflow-hidden bg-black relative">
-                                  <video ref={videoRef} autoPlay playsInline muted className="w-full h-full object-cover" style={{ transform: verificationTasks[currentVerificationIndex]?.id === "face" ? "scaleX(-1)" : "none" }} />
-                                  {/* AI scanning overlay */}
-                                  <div className="absolute inset-0 pointer-events-none">
-                                    <div className="absolute inset-0 border-2 border-emerald-400/50 rounded-xl" />
-                                    <div className="absolute top-2 left-2 text-[8px] px-2 py-1 rounded-full bg-black/60 text-emerald-300 border border-emerald-500/30 flex items-center gap-1">
-                                      <div className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-pulse" />
-                                      {verificationTasks[currentVerificationIndex]?.id === "water" && t.aiCheckingWater}
-                                      {verificationTasks[currentVerificationIndex]?.id === "prayer" && t.aiCheckingPrayer}
-                                      {verificationTasks[currentVerificationIndex]?.id === "face" && t.aiCheckingFace}
-                                    </div>
-                                    {/* Crosshair */}
-                                    <div className="absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-20 h-20 border border-white/30 rounded-lg">
-                                      <div className="absolute top-0 left-0 w-3 h-3 border-t-2 border-l-2 border-white rounded-tl-lg" />
-                                      <div className="absolute top-0 right-0 w-3 h-3 border-t-2 border-r-2 border-white rounded-tr-lg" />
-                                      <div className="absolute bottom-0 left-0 w-3 h-3 border-b-2 border-l-2 border-white rounded-bl-lg" />
-                                      <div className="absolute bottom-0 right-0 w-3 h-3 border-b-2 border-r-2 border-white rounded-br-lg" />
-                                    </div>
-                                  </div>
-                                  {/* Sound indicator */}
-                                  <div className="absolute bottom-2 left-2 right-2 flex items-center justify-between">
-                                    <div className="flex items-center gap-1 px-2 py-1 rounded-full bg-red-500/80 text-white text-[8px] font-bold">
-                                      <Volume2 className="w-3 h-3 animate-pulse" />
-                                      {language === "ar" ? "الصوت مستمر 🔊" : "Sound ON 🔊"}
-                                    </div>
-                                    <div className="flex gap-0.5">
-                                      {[...Array(4)].map((_, i) => (
-                                        <div key={i} className="w-0.5 h-2 bg-white rounded-full animate-pulse" style={{ animationDelay: `${i * 0.15}s` }} />
-                                      ))}
-                                    </div>
-                                  </div>
-                                </div>
-                                <div className="grid grid-cols-2 gap-1.5">
-                                  <button onClick={capturePhoto} className="h-10 rounded-full bg-white text-black font-bold text-[11px] flex items-center justify-center gap-1.5 shadow-lg hover:bg-white/90 transition">
-                                    <div className="w-4 h-4 rounded-full border-2 border-black flex items-center justify-center">
-                                      <div className="w-2 h-2 rounded-full bg-black animate-pulse" />
-                                    </div>
-                                    {t.capture}
-                                  </button>
-                                  <button
-                                    onClick={() => {
-                                      if (streamRef.current) streamRef.current.getTracks().forEach((t) => t.stop());
-                                      setIsCameraOpen(false);
-                                      setCameraStreamActive(false);
-                                    }}
-                                    className="h-10 rounded-full glass font-medium text-[11px] text-white border border-white/20"
-                                  >
-                                    {t.cancel}
-                                  </button>
-                                </div>
-                              </div>
-                            ) : capturedImage ? (
-                              <div className="space-y-2">
-                                <div className="aspect-[4/3] rounded-xl overflow-hidden bg-black relative">
-                                  <img src={capturedImage} alt="captured" className="w-full h-full object-cover" />
-                                  {aiAnalyzing && (
-                                    <div className="absolute inset-0 bg-black/70 flex flex-col items-center justify-center gap-3">
-                                      <div className="w-10 h-10 border-2 border-emerald-400/30 border-t-emerald-400 rounded-full animate-spin" />
-                                      <p className="text-xs text-emerald-300 font-bold animate-pulse">{t.aiAnalyzing}</p>
-                                      <div className="flex gap-1">
-                                        {[...Array(3)].map((_, i) => (
-                                          <div key={i} className="w-1.5 h-1.5 bg-emerald-400 rounded-full animate-bounce" style={{ animationDelay: `${i * 0.2}s` }} />
-                                        ))}
-                                      </div>
-                                    </div>
-                                  )}
-                                  {aiResult && (
-                                    <div className={`absolute bottom-0 left-0 right-0 p-2 ${aiResult.valid ? "bg-emerald-500/90" : "bg-red-500/90"} backdrop-blur`}>
-                                      <div className="flex items-center justify-between">
-                                        <p className="text-[10px] font-bold text-white flex items-center gap-1">
-                                          {aiResult.valid ? "✓" : "✗"} {aiResult.message}
-                                        </p>
-                                        <span className="text-[9px] px-1.5 py-0.5 rounded-full bg-black/20 text-white">
-                                          {t.aiConfidence}: {aiResult.confidence}%
-                                        </span>
-                                      </div>
-                                      {!aiResult.valid && (
-                                        <div className="mt-1 w-full h-1 bg-black/20 rounded-full overflow-hidden">
-                                          <div className="h-full bg-white rounded-full" style={{ width: `${aiResult.confidence}%` }} />
-                                        </div>
-                                      )}
-                                    </div>
-                                  )}
-                                </div>
-                                <div className="grid grid-cols-2 gap-1.5">
-                                  <button 
-                                    onClick={() => {
-                                      if (aiResult && !aiResult.valid) {
-                                        // تأكيد يدوي فقط عند ثقة ≥30 أو بعد محاولتين، وإلا إعادة تحليل
-                                        if (aiResult.confidence >= 30 || verificationAttempts >= 2) {
-                                          confirmCapture(true);
-                                        } else {
-                                          // Retry analysis
-                                          setAiResult(null);
-                                          confirmCapture(false);
-                                        }
-                                      } else {
-                                        confirmCapture(false);
-                                      }
-                                    }} 
-                                    disabled={aiAnalyzing}
-                                    className={`h-10 rounded-full font-bold text-[11px] flex items-center justify-center gap-1 transition ${aiAnalyzing ? "bg-white/20 text-white/50" : aiResult && !aiResult.valid ? (aiResult.confidence >= 30 || verificationAttempts >= 2 ? "bg-emerald-500 text-black hover:bg-emerald-400" : "bg-amber-500 text-black") : "bg-emerald-500 text-black hover:bg-emerald-400"}`}
-                                  >
-                                    {aiAnalyzing ? (
-                                      <>
-                                        <div className="w-3 h-3 border border-black/30 border-t-black rounded-full animate-spin" />
-                                        {t.aiAnalyzing}
-                                      </>
-                                    ) : aiResult && !aiResult.valid ? (
-                                      aiResult.confidence >= 30 || verificationAttempts >= 2 ? (
-                                        <>
-                                          <Check className="w-3 h-3" />
-                                          {language === "ar" ? "تأكيد على أي حال ✓" : "Confirm anyway ✓"}
-                                        </>
-                                      ) : (
-                                        <>
-                                          <RotateCcw className="w-3 h-3" />
-                                          {language === "ar" ? "حاول مرة أخرى" : "Try again"}
-                                        </>
-                                      )
-                                    ) : (
-                                      <>
-                                        <Check className="w-3 h-3" />
-                                        {t.confirm} 🤖
-                                      </>
-                                    )}
-                                  </button>
-                                  <button 
-                                    onClick={() => {
-                                      setCapturedImage(null);
-                                      setAiResult(null);
-                                      setAiAnalyzing(false);
-                                    }} 
-                                    disabled={aiAnalyzing}
-                                    className="h-10 rounded-full glass font-medium text-[11px] flex items-center justify-center gap-1 text-white border border-white/20 disabled:opacity-50"
-                                  >
-                                    <RotateCcw className="w-3 h-3" />
-                                    {t.retake}
-                                  </button>
-                                </div>
-                                {aiResult && !aiResult.valid && aiResult.checks.length > 0 && (
-                                  <div className="mt-2 p-2.5 rounded-xl bg-black/40 border border-white/10 space-y-2">
-                                    <div className="grid grid-cols-2 gap-1">
-                                      {aiResult.checks.map((c) => (
-                                        <div key={c.id} className={`flex items-center gap-1 px-1.5 py-1 rounded-lg text-[8px] font-bold ${c.passed ? "bg-emerald-500/15 text-emerald-300" : "bg-red-500/15 text-red-300"}`}>
-                                          <span className={`w-3.5 h-3.5 rounded-full flex items-center justify-center text-[8px] shrink-0 ${c.passed ? "bg-emerald-500 text-black" : "bg-red-500 text-white"}`}>
-                                            {c.passed ? "✓" : "✕"}
-                                          </span>
-                                          {tr("cl_" + c.id)}
-                                        </div>
-                                      ))}
-                                    </div>
-                                    {aiResult.tips.length > 0 && (
-                                      <div className="p-2 rounded-lg bg-amber-500/10 border border-amber-500/20">
-                                        {aiResult.tips.map((tip) => (
-                                          <p key={tip} className="text-[9px] text-amber-200 leading-relaxed">💡 {tr(tip)}</p>
-                                        ))}
-                                      </div>
-                                    )}
-                                    <p className="text-[8px] text-white/50 text-center">
-                                      {t.aiConfidence}: {aiResult.confidence}% • {tr("attemptsLabel")}: {verificationAttempts}
-                                      {(aiResult.confidence >= 30 || verificationAttempts >= 2) && ` • ${tr("canConfirmAnyway")}`}
-                                    </p>
-                                  </div>
-                                )}
-                              </div>
-                            ) : null}
-                          </div>
-                        </div>
-                        <div className="mt-2 space-y-1.5">
-                          {verificationTasks.slice(0, currentVerificationIndex).map((task) => (
-                            <div key={task.id} className="flex items-center gap-2 p-2 rounded-xl bg-emerald-500/10 border border-emerald-500/20">
-                              <div className="w-5 h-5 rounded-full bg-emerald-500 flex items-center justify-center">
-                                <Check className="w-3 h-3 text-black" />
-                              </div>
-                              <span className="text-[10px] font-medium text-white">{task.title} ✓ 🤖</span>
-                              <span className="ml-auto text-[8px] px-1.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300">{t.done}</span>
-                            </div>
-                          ))}
-                        </div>
-                      </div>
-                    </div>
-                  )}
-                  {alarmStage === "completed" && (
-                    <div className="absolute inset-0 p-4 flex flex-col items-center justify-center text-center bg-gradient-to-b from-emerald-950/50 to-[#080f0e]">
-                      <div className="w-14 h-14 rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center mb-3 shadow-[0_0_30px_rgba(16,185,129,0.4)]">
-                        <Check className="w-7 h-7 text-black" />
-                      </div>
-                      <h2 className="text-[15px] font-black mb-1 text-white">
-                        {t.mayAllahAccept} {userName || (language === "ar" ? "بطل الفجر" : "Fajr Hero")}! 🎉
-                      </h2>
-                      <p className="text-[11px] text-white/60 leading-relaxed mb-4">{t.wellDone}</p>
-                      <p className="text-[9px] text-emerald-200/60 mb-4 px-2">{t.duaSentence}</p>
-                      <div className="w-full grid grid-cols-3 gap-1.5 mb-4">
-                        {verificationTasks.map((task) => (
-                          <div key={task.id} className="glass rounded-xl p-1.5">
-                            {task.image ? <img src={task.image} alt="" className="w-full aspect-square rounded-lg object-cover mb-1" /> : <div className="w-full aspect-square rounded-lg bg-white/5 mb-1" />}
-                            <p className="text-[8px] font-medium truncate text-white">{task.title}</p>
-                            <p className="text-[7px] text-emerald-400">{t.done}</p>
-                          </div>
-                        ))}
-                      </div>
-                      <button onClick={resetAlarm} className="w-full h-9 rounded-full bg-white text-black font-bold text-[11px]">
-                        {t.newAlarm}
-                      </button>
-                    </div>
-                  )}
                 </div>
                 <div className="h-7 flex items-center justify-center">
                   <div className="w-28 h-1 bg-white rounded-full" />
                 </div>
-                <canvas ref={canvasRef} className="hidden" />
               </div>
             </div>
           </div>
@@ -3791,11 +3314,11 @@ export default function Page() {
                       <Download className="w-5 h-5" />
                       {language === "ar" ? "تثبيت كتطبيق PWA" : "Install as PWA"}
                     </button>
-                    {isAndroidDevice() && (
-                      <a href="/downloads/hatsally.apk" download="hatsally.apk" className="flex items-center justify-center gap-2 px-7 py-4 rounded-full bg-emerald-500 text-black font-bold">
+                    {device.android && (
+                      <button onClick={() => void handleDownloadAPK()} className="flex items-center justify-center gap-2 px-7 py-4 rounded-full bg-emerald-500 text-black font-bold">
                         <Smartphone className="w-5 h-5" />
                         {language === "ar" ? "تحميل APK مباشر" : "Direct APK download"}
-                      </a>
+                      </button>
                     )}
                   </div>
                 )}
@@ -3806,7 +3329,7 @@ export default function Page() {
               </div>
 
               {/* فتح التطبيق المثبت من الموقع - أو تحميل APK إن لم يكن مثبتاً */}
-              {!isNativeApp && isAndroidDevice() && (
+              {!isNativeApp && device.android && (
                 <button
                   onClick={() => openNativeAppOr(() => void handleDownloadAPK())}
                   className={`mt-4 w-full flex items-center justify-center gap-2 px-6 py-3 rounded-full ${glassClass} font-semibold text-sm hover:bg-white/10 transition`}
@@ -3841,9 +3364,9 @@ export default function Page() {
                 <div className="w-[200px] h-[200px] rounded-[1.5rem] bg-white p-4 shadow-2xl border border-zinc-200">
                   <div className="w-full h-full rounded-xl bg-black flex items-center justify-center relative overflow-hidden">
                     <div className="w-full h-full p-2 bg-white flex items-center justify-center">
-                      {typeof window !== "undefined" && (
+                      {device.pageUrl && (
                         <QRCode
-                          value={window.location.href.split("?")[0]}
+                          value={device.pageUrl}
                           size={168}
                           bgColor="#ffffff"
                           fgColor="#000000"
@@ -3889,7 +3412,7 @@ export default function Page() {
             <span>{t.footerRights}</span>
             <span className="flex items-center gap-1.5">
               <MapPin className="w-3 h-3" />
-              {isInstalled ? t.footerInstalled : t.footerPhones}
+              {isInstalled ? t.footerInstalled : t.footerWorld}
             </span>
           </div>
         </div>
@@ -3945,7 +3468,7 @@ export default function Page() {
       {showDownloadModal && (
         <div className="fixed inset-0 z-[100] flex items-center justify-center p-4 bg-black/80 backdrop-blur-xl">
           <div className={`relative w-full max-w-md ${isDark ? "glass-dark" : "bg-white border border-zinc-200 shadow-2xl"} rounded-[2rem] p-7 max-h-[90vh] overflow-y-auto`}>
-            <button onClick={() => setShowDownloadModal(false)} className={`absolute top-5 ${isRTL ? "left-5" : "right-5"} w-8 h-8 rounded-full ${isDark ? "bg-white/10" : "bg-zinc-100"} flex items-center justify-center hover:bg-white/20 transition`}>
+            <button onClick={closeDownloadModal} aria-label={language === "ar" ? "إغلاق" : "Close"} className={`absolute top-5 ${isRTL ? "left-5" : "right-5"} w-8 h-8 rounded-full ${isDark ? "bg-white/10" : "bg-zinc-100"} flex items-center justify-center hover:bg-white/20 transition`}>
               <X className="w-4 h-4" />
             </button>
 
@@ -3958,10 +3481,6 @@ export default function Page() {
                   <h3 className="text-xl font-bold mb-2">{apkDownloaded ? t.apkDownloadedTitle : apkError ? t.apkError : t.apkDownloading}</h3>
                   {apkDownloading && !apkDownloaded && !apkError && (
                     <div className="space-y-3 mt-4">
-                      <div className={`w-full h-3 ${isDark ? "bg-white/10" : "bg-zinc-200"} rounded-full overflow-hidden`}>
-                        <div className="h-full bg-gradient-to-l from-emerald-400 to-teal-500 rounded-full transition-all duration-300" style={{ width: `${apkProgress}%` }} />
-                      </div>
-                      <p className="text-sm font-bold text-emerald-500">{apkProgress}%</p>
                       {apkInfo?.available && (
                         <p className={`text-[11px] ${textFaint}`}>
                           {t.apkVersion}: {apkInfo.version} • {t.apkSize}: {apkInfo.sizeLabel}
@@ -3987,15 +3506,11 @@ export default function Page() {
                           </div>
                         ))}
                       </div>
-                      <button
-                        onClick={() => {
-                          setApkDownloaded(false);
-                          setApkProgress(0);
-                          setShowDownloadModal(false);
-                        }}
-                        className="w-full h-12 rounded-full bg-white text-black font-bold border border-zinc-200"
-                      >
-                        {t.excellentOpen}
+                      <a href="/downloads/hatsally.apk" download="hatsally.apk" className="block text-xs text-emerald-500 underline">
+                        {language === "ar" ? "لم يبدأ التنزيل؟ اضغط هنا" : "Download didn't start? Tap here"}
+                      </a>
+                      <button onClick={closeDownloadModal} className="w-full h-12 rounded-full bg-white text-black font-bold border border-zinc-200">
+                        {language === "ar" ? "حسناً" : "OK"}
                       </button>
                     </div>
                   )}
@@ -4006,7 +3521,7 @@ export default function Page() {
                         {t.apkRetry}
                       </button>
                       <a
-                        href="/downloads/hatsally.apk" download="hatsally.apk"
+                        href={APK_RELEASE_URL}
                         className={`w-full h-12 rounded-full ${glassClass} font-semibold text-sm flex items-center justify-center gap-2 hover:bg-white/10 transition`}
                       >
                         <Download className="w-4 h-4" />
@@ -4016,7 +3531,6 @@ export default function Page() {
                         onClick={() => {
                           setApkError(null);
                           setApkDownloaded(false);
-                          setApkProgress(0);
                         }}
                         className="text-xs underline opacity-60"
                       >
@@ -4091,7 +3605,7 @@ export default function Page() {
 
                   {installStep === "idle" && (
                     <div className="space-y-3">
-                      {!isNativeApp && isAndroidDevice() && (
+                      {!isNativeApp && device.android && (
                         <button
                           onClick={() => openNativeAppOr(() => void handleDownloadAPK())}
                           className={`w-full h-12 rounded-2xl ${isDark ? "bg-white/10 hover:bg-white/15 border border-white/15" : "bg-zinc-100 hover:bg-zinc-200 border border-zinc-200"} font-bold text-sm flex items-center justify-center gap-2 transition`}
@@ -4110,7 +3624,7 @@ export default function Page() {
                           </div>
                           <p className="text-[10px] opacity-70 leading-relaxed">{t.nativeRunningDesc}</p>
                         </div>
-                      ) : !isIosDevice() ? (
+                      ) : !device.ios ? (
                         <>
                           <button onClick={() => void handleDownloadAPK()} className="w-full rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 text-black font-bold p-4 hover:shadow-[0_0_25px_rgba(16,185,129,0.4)] transition shadow-lg">
                             <div className="flex items-center justify-center gap-2">
@@ -4187,14 +3701,60 @@ export default function Page() {
         </div>
       )}
 
-      <style jsx>{`
-        @import url("https://fonts.googleapis.com/css2?family=Cairo:wght@400;600;700;800;900&display=swap");
-        * {
-          font-family: "Cairo", sans-serif;
-        }
-      `}</style>
+
+      <canvas ref={canvasRef} className="hidden" />
+      {alarmStage !== "idle" && (
+        <AlarmOverlay
+          stage={alarmStage as OverlayStage}
+          language={language}
+          tr={tr}
+          name={userName}
+          demo={isDemo}
+          native={isNativeApp}
+          now={currentTime}
+          ringSeconds={timeSinceRinging}
+          snoozeUntil={snoozeUntil}
+          snoozeMs={snoozeDurationMs(isDemo && fastMode)}
+          canSnooze={snoozeCount < MAX_SNOOZES}
+          soundBlocked={soundBlocked && !!soundLevel && webSound && !muted}
+          onEnableSound={() => {
+            if (soundLevel) void siren().play(soundLevel).then((ok) => setSoundBlocked(!ok));
+          }}
+          onWakeUp={handleWakeUp}
+          onSnooze={handleSnooze}
+          onEndDemo={endDemo}
+          onDone={dismissSuccess}
+          tasks={verificationTasks}
+          taskIndex={currentVerificationIndex}
+          attachVideo={attachVideo}
+          cameraOpen={isCameraOpen}
+          cameraError={cameraPermissionError ? cameraErrorCode : null}
+          capturedImage={capturedImage}
+          analyzing={aiAnalyzing}
+          result={aiResult}
+          attempts={verificationAttempts}
+          onOpenCamera={() => void openCamera(verificationTasks[currentVerificationIndex]?.id)}
+          onCloseCamera={stopCamera}
+          onCapture={capturePhoto}
+          onConfirm={handleConfirmCapture}
+          onRetake={() => {
+            setCapturedImage(null);
+            setAiResult(null);
+            setAiAnalyzing(false);
+          }}
+          onFileUpload={handleFileUpload}
+        />
+      )}
 
       {/* لوحة الأذكار الأربعون — عدّاد تسبيح دائري حتى ١٠٠ مع رسائل تحفيزية */}
+      {reader === "quran" && <QuranReader language={language} onClose={closeReader} />}
+      {reader === "nawawi" && <NawawiReader language={language} onClose={closeReader} />}
+      <NewYearOpening
+        language={language}
+        onSetAlarm={() => document.getElementById("demo")?.scrollIntoView({ behavior: "smooth" })}
+        onReadQuran={() => setReader("quran")}
+      />
+
       <DhikrPanel open={showDhikr} onClose={() => setShowDhikr(false)} language={language} />
     </div>
   );

@@ -5,6 +5,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 
 import com.getcapacitor.Bridge;
@@ -58,6 +59,15 @@ public class MainActivity extends BridgeActivity {
         }
         applyAlarmWindowFlags();
         notifyWebOfAlarm(getIntent(), 600L);
+    }
+
+    /** أثناء الرنين لا تُخفض أزرار الصوت منبه الفجر. */
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        int code = event.getKeyCode();
+        boolean lowers = code == KeyEvent.KEYCODE_VOLUME_DOWN || code == KeyEvent.KEYCODE_VOLUME_MUTE;
+        if (lowers && AlarmStore.isRinging(this)) return true;
+        return super.dispatchKeyEvent(event);
     }
 
     /** إظهار التطبيق فوق شاشة القفل فقط ما دام المحرك الأصلي يرن فعلاً. */
