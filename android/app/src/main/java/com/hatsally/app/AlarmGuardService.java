@@ -285,6 +285,9 @@ public class AlarmGuardService extends Service {
     private void resumeFromSnooze() {
         if (AlarmStore.snoozeUntil(this) <= 0L) return;
         AlarmStore.setSnoozeUntil(this, 0L);
+        // غفوة قديمة (هاتف انطفأ أثناءها لساعات): لا ترنّ في منتصف اليوم
+        long first = AlarmStore.firstRingAt(this);
+        if (first > 0L && System.currentTimeMillis() - first >= GIVE_UP_MS) return;
         AlarmStore.setRinging(this, true); // فلا تُعد «نسخة مكررة» لرنين اليوم
         beginRinging(!AlarmStore.isArmed(this));
     }
