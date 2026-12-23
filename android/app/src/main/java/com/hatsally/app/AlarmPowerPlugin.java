@@ -1,10 +1,13 @@
 package com.hatsally.app;
 
 import android.app.AlarmManager;
+import android.app.DownloadManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
 import android.content.Intent;
+import android.database.Cursor;
+import android.os.Environment;
 import android.media.AudioManager;
 import android.net.Uri;
 import android.annotation.SuppressLint;
@@ -81,6 +84,7 @@ public class AlarmPowerPlugin extends Plugin {
             cfg.lang = (lang != null && lang.toLowerCase(Locale.US).startsWith("en")) ? "en" : "ar";
             cfg.startMillis = readStartMillis(call, cfg.startMillis);
             cfg.durationDays = readDuration(call, cfg.durationDays);
+            cfg.tone = AlarmStore.normalizeTone(readString(call, "tone", cfg.tone));
             cfg.graceMinutes = AlarmConstants.DEFAULT_GRACE_MINUTES;
             // تسليح جديد = يوم جديد (لا نرث علامة رنين قديم)
             Boolean keepFired = call.getBoolean("keepLastFired");
@@ -254,6 +258,137 @@ public class AlarmPowerPlugin extends Plugin {
         } catch (Throwable t) {
             call.reject("testRing failed: " + t.getMessage());
         }
+    }
+
+    // ==================================================================
+    // تحديث التطبيق من داخله 🔄 (تنزيل ثم تثبيت فوق النسخة الحالية)
+    // ==================================================================
+
+    /**
+     * تنزيل APK التحديث عبر DownloadManager النظام: يظهر تقدّمه في شريط
+     * الإشعارات باسم ملف ثابت، ويبقى بعد إغلاق التطبيق. التثبيت فوق
+     * النسخة الحالية (نفس التوقيع) يحفظ البيانات وإعدادات المنبه.
+     * الخيار: url (https فقط).
+     */
+    @PluginMethod
+    public void downloadUpdateApk(PluginCall call) {
+        try {
+            String url = call.getString("url");
+            if (url == null || !url.startsWith("https://")) {
+                call.reject("downloadUpdateApk requires an https url");
+                return;
+            }
+            Context ctx = getContext();
+            DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+            if (dm == null) {
+                call.reject("DownloadManager unavailable");
+                return;
+            }
+            long previousId = AlarmStore.updateDownloadId(ctx);
+            if (previousId > 0L) {
+                try {
+                    dm.remove(previousId);
+                } catch (Throwable ignored) {
+                    // طلب تنزيل قديم غير موجود — لا شيء يفعله
+                }
+            }
+            DownloadManager.Request req = new DownloadManager.Request(Uri.parse(url));
+            req.setTitle("تحديث هتصلي — hatsally.apk");
+            req.setDescription("جارٍ تنزيل النسخة الجديدة من التطبيق…");
+            req.setMimeType("application/vnd.android.package-archive");
+            req.setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED);
+            req.setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, "hatsally-update.apk");
+            req.setAllowedOverMetered(true);
+            req.setAllowedOverRoaming(true);
+            long id = dm.enqueue(req);
+            AlarmStore.setUpdateDownloadId(ctx, id);
+            Log.i(TAG, "update APK download enqueued id=" + id);
+            JSObject ret = new JSObject();
+            ret.put("downloadId", id);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            Log.e(TAG, "downloadUpdateApk failed", t);
+            call.reject("downloadUpdateApk failed: " + t.getMessage());
+        }
+    }
+
+    /**
+     * فتح مثبّت النظام لملف التحديث المنزّل. على API 26+ إن لم يُمنح بعد
+     * إذن «التثبيت من مصادر غير معروفة» تُفتح صفحة الإعدادات بدلاً من
+     * المثبّت ويُبلَّغ needsPermission=true لتعرض الواجهة تعليمات واضحة.
+     */
+    @PluginMethod
+    public void openUpdateInstaller(PluginCall call) {
+        try {
+            Context ctx = getContext();
+            JSObject ret = new JSObject();
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                && !ctx.getPackageManager().canRequestPackageInstalls()) {
+                Intent settings = new Intent(
+                    Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    Uri.parse("package:" + ctx.getPackageName())
+                );
+                settings.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                ctx.startActivity(settings);
+                ret.put("opened", false);
+                ret.put("needsPermission", true);
+                call.resolve(ret);
+                return;
+            }
+
+            Uri uri = downloadedApkUri(ctx);
+            if (uri == null) {
+                call.reject("no downloaded update apk found");
+                return;
+            }
+            Intent install = new Intent(Intent.ACTION_VIEW);
+            install.setDataAndType(uri, "application/vnd.android.package-archive");
+            install.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+            ctx.startActivity(install);
+            ret.put("opened", true);
+            ret.put("needsPermission", false);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            Log.e(TAG, "openUpdateInstaller failed", t);
+            call.reject("openUpdateInstaller failed: " + t.getMessage());
+        }
+    }
+
+    /** رابط ملف التحديث المنزّل: من DownloadManager إن عُرف، وإلا من مجلد التنزيلات عبر FileProvider. */
+    private Uri downloadedApkUri(Context ctx) {
+        try {
+            long id = AlarmStore.updateDownloadId(ctx);
+            if (id > 0L) {
+                DownloadManager dm = (DownloadManager) ctx.getSystemService(Context.DOWNLOAD_SERVICE);
+                if (dm != null) {
+                    Cursor c = dm.query(new DownloadManager.Query().setFilterById(id));
+                    try {
+                        if (c != null && c.moveToFirst()) {
+                            int col = c.getColumnIndex(DownloadManager.COLUMN_LOCAL_URI);
+                            String local = col >= 0 ? c.getString(col) : null;
+                            if (local != null && local.length() > 0) return Uri.parse(local);
+                        }
+                    } finally {
+                        if (c != null) c.close();
+                    }
+                }
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "downloadedApkUri from DownloadManager failed", t);
+        }
+        try {
+            java.io.File file = new java.io.File(
+                Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS),
+                "hatsally-update.apk"
+            );
+            if (file.exists()) {
+                return androidx.core.content.FileProvider.getUriForFile(
+                    ctx, ctx.getPackageName() + ".fileprovider", file);
+            }
+        } catch (Throwable t) {
+            Log.w(TAG, "downloadedApkUri from FileProvider failed", t);
+        }
+        return null;
     }
 
     // ==================================================================
@@ -514,6 +649,7 @@ public class AlarmPowerPlugin extends Plugin {
         ret.put("name", cfg.name);
         ret.put("lang", cfg.lang);
         ret.put("durationDays", cfg.durationDays);
+        ret.put("tone", AlarmStore.normalizeTone(cfg.tone));
         ret.put("startMillis", cfg.startMillis);
         ret.put("lastFiredKey", cfg.lastFiredKey == null ? "" : cfg.lastFiredKey);
         ret.put("lastMissedKey", cfg.lastMissedKey == null ? "" : cfg.lastMissedKey);

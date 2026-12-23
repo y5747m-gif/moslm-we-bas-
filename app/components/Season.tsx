@@ -1,8 +1,10 @@
 "use client";
 
-// موسم آخر العام (١ ديسمبر – ١٥ يناير): افتتاحية العام الجديد وقسم أعياد رأس السنة.
+// موسم آخر العام (١ ديسمبر – ١٥ يناير): افتتاحية العام الجديد وبطاقات تذكيرية.
+// ملاحظة: الفتوى لم تعد قسماً مثبتاً في الواجهة — صارت رسالة تظهر عند دخول
+// التطبيق مرة في اليوم (FatwaOnEntry بالأسفل) ومصدرها موثّق وقابل للتحقق.
 import { useEffect, useState } from "react";
-import { AlarmClock, BookOpen, ExternalLink, X } from "lucide-react";
+import { AlarmClock, BookOpen, ExternalLink, ScrollText, X } from "lucide-react";
 import { HADITHS, VERSES, type SacredHadith, type SacredVerse } from "../../lib/sacredTexts";
 import { useBackLayer } from "./useBackLayer";
 
@@ -135,8 +137,11 @@ export function NewYearOpening({ language, onSetAlarm, onReadQuran }: { language
   );
 }
 
-/** قسم «الكريسماس ورأس السنة». */
-export function SeasonSection({ language, dark }: { language: "ar" | "en"; dark: boolean }) {
+/**
+ * بطاقات «المسلم وأعياد آخر العام» التذكيرية (آيات وأحاديث فقط).
+ * الفتوى نفسها ليست هنا — انظر FatwaOnEntry التي تظهر عند دخول التطبيق.
+ */
+export function SeasonCards({ language, dark }: { language: "ar" | "en"; dark: boolean }) {
   const ar = language === "ar";
   const [visible, setVisible] = useState(false);
   useEffect(() => {
@@ -171,16 +176,103 @@ export function SeasonSection({ language, dark }: { language: "ar" | "en"; dark:
           </div>
         ))}
       </div>
-      <div className={`mt-4 ${card}`}>
-        <p className="text-sm leading-loose">
-          {ar
-            ? "الخلاصة كما في فتوى إسلام ويب: لا يشارك المسلم في الاحتفال بعيد الميلاد أو رأس السنة بوصفهما عيداً، ولا يهنّئ بهما، مع العدل وحسن الخلق مع الجيران والزملاء. وفي التهنئة المجردة خلاف بين بعض المعاصرين، فاسأل من تثق بعلمه."
-            : "In short, following IslamWeb's fatwa: Muslims don't celebrate Christmas or New Year as holidays or send holiday congratulations, while treating neighbours and colleagues with justice and good character. Some contemporary scholars differ on a plain courtesy greeting, so ask a scholar you trust."}
-        </p>
-        <a href="https://www.islamweb.net/ar/fatwa/26883/" target="_blank" rel="noreferrer" className={`mt-2 inline-flex items-center gap-1 text-xs font-bold underline ${dark ? "text-emerald-300" : "text-emerald-700"}`}>
-          {ar ? "إسلام ويب — الفتوى ٢٦٨٨٣" : "IslamWeb fatwa 26883 (Arabic)"} <ExternalLink className="h-3 w-3" />
-        </a>
-      </div>
     </section>
+  );
+}
+
+/** الاسم القديم احتفاظاً بالتوافق — لم يعد يعرض بطاقة فتوى مثبتة في الواجهة. */
+export const SeasonSection = SeasonCards;
+
+/**
+ * الفتوى الموثّقة 📜
+ * المصدر: إسلام ويب — «حكم الاحتفال بعيد أول السنة الميلادية الكريسمس»، الفتوى رقم 26883
+ * https://www.islamweb.net/ar/fatwa/26883/
+ * تم التحقق من وجود الصفحة ومطابقة خلاصتها لنص إجابتها المنشور (الكتاب والسنة والإجماع والاعتبار).
+ * هذه خلاصة منقولة من المصدر للتنبيه فقط، والنص الكامل يُقرأ في رابطه.
+ */
+export const FATWA_SOURCE_URL = "https://www.islamweb.net/ar/fatwa/26883/";
+
+function fatwaDayKey(date: Date): string {
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `hatsally-fatwa-seen-${date.getFullYear()}-${p(date.getMonth() + 1)}-${p(date.getDate())}`;
+}
+
+/**
+ * رسالة الفتوى عند دخول التطبيق: تظهر مرة واحدة كل يوم داخل موسم آخر العام،
+ * ولا تظهر أثناء رنين المنبه أو فوق افتتاحية العام الجديد.
+ */
+export function FatwaOnEntry({ language, dark }: { language: "ar" | "en"; dark: boolean }) {
+  const ar = language === "ar";
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    const id = setTimeout(() => {
+      try {
+        const now = new Date();
+        if (!inSeason(now)) return;
+        if (localStorage.getItem(fatwaDayKey(now))) return;
+        // جلسة منبه قائمة؟ لا نقاطع الرنين برسالة
+        if (localStorage.getItem("hatsally-session")) return;
+        // افتتاحية العام الجديد لم تُعرض بعد في هذا الموسم؟ اتركها تأخذ الأولوية اليوم
+        if (!localStorage.getItem(openingKey(now))) return;
+        setOpen(true);
+      } catch {}
+    }, 1200);
+    return () => clearTimeout(id);
+  }, []);
+
+  const close = () => {
+    try {
+      localStorage.setItem(fatwaDayKey(new Date()), "seen");
+    } catch {}
+    setOpen(false);
+  };
+  useBackLayer(open, close);
+
+  if (!open) return null;
+
+  const shell = dark
+    ? "border-amber-400/25 bg-[#171204]/95 text-amber-50 shadow-[0_24px_80px_rgba(0,0,0,0.6)]"
+    : "border-amber-300 bg-amber-50 text-amber-950 shadow-2xl";
+  const muted = dark ? "text-amber-200/70" : "text-amber-900/70";
+
+  return (
+    <div className="fixed inset-0 z-[105] flex items-end justify-center p-4 pb-[max(1rem,env(safe-area-inset-bottom))] sm:items-center" role="dialog" aria-modal="true" aria-labelledby="fatwa-entry-title" dir={ar ? "rtl" : "ltr"}>
+      <button aria-label={ar ? "إغلاق" : "Close"} onClick={close} className="absolute inset-0 bg-black/70 backdrop-blur-sm" />
+      <div className={`relative w-full max-w-md rounded-[1.8rem] border p-6 animate-dhikr-in ${shell}`}>
+        <button onClick={close} aria-label={ar ? "إغلاق" : "Close"} className={`absolute end-4 top-4 flex h-9 w-9 items-center justify-center rounded-full ${dark ? "bg-white/10 hover:bg-white/20" : "bg-black/5 hover:bg-black/10"}`}>
+          <X className="h-4 w-4" />
+        </button>
+        <div className="flex items-center gap-2">
+          <ScrollText className="h-5 w-5 text-amber-500" />
+          <p className="text-xs font-black tracking-wide">{ar ? "رسالة اليوم عند دخول التطبيق" : "Today's message on entry"}</p>
+        </div>
+        <h2 id="fatwa-entry-title" className="mt-2 text-xl font-black leading-snug">
+          {ar ? "فتوى: حكم الاحتفال بالكريسمس ورأس السنة الميلادية" : "Fatwa: ruling on celebrating Christmas and the Gregorian New Year"}
+        </h2>
+        <p className={`mt-3 text-sm leading-loose ${muted}`}>
+          {ar
+            ? "الخلاصة كما في فتوى إسلام ويب رقم ٢٦٨٨٣: لا يجوز للمسلم مشاركة أهل الكتاب في الاحتفال بعيد الكريسمس (أول السنة الميلادية) ولا تهنئتهم به، لأن الأعياد من شعار الدين، مع العدل وحسن الخلق والبرّ مع الجيران والزملاء. اقرأ الإجابة كاملة بالأدلة من المصدر نفسه."
+            : "In short, per IslamWeb fatwa no. 26883: a Muslim may not join the People of the Book in celebrating Christmas (the Gregorian New Year) nor congratulate them for it, since holidays are part of a religion's identity — while still treating neighbours and colleagues with justice, kindness and good character. Read the full, evidence-based answer from the source itself."}
+        </p>
+        <a
+          href={FATWA_SOURCE_URL}
+          target="_blank"
+          rel="noreferrer"
+          className={`mt-3 inline-flex items-center gap-1 text-xs font-bold underline ${dark ? "text-amber-300" : "text-amber-700"}`}
+        >
+          {ar ? "إسلام ويب — الفتوى ٢٦٨٨٣: حكم الاحتفال بعيد أول السنة الميلادية (الكريسمس)" : "IslamWeb — Fatwa 26883: Ruling on celebrating the Gregorian New Year / Christmas (Arabic)"}
+          <ExternalLink className="h-3 w-3" />
+        </a>
+        <p className={`mt-2 text-[11px] leading-relaxed ${muted}`}>
+          {ar
+            ? "نقلٌ موثّق من المصدر للتنبيه، ولسنا جهة إفتاء — عند الحاجة اسأل من تثق بعلمه."
+            : "A verified summary from the source for awareness; we are not a fatwa body — when in need, ask a scholar you trust."}
+        </p>
+        <button onClick={close} className="mt-5 flex h-12 w-full items-center justify-center rounded-full bg-amber-400 text-sm font-black text-black hover:bg-amber-300">
+          {ar ? "فهمت — جزاك الله خيراً" : "Understood — Jazakum Allahu khayran"}
+        </button>
+      </div>
+    </div>
   );
 }

@@ -2,7 +2,7 @@
 
 // شاشة المنبه: تغطي التطبيق كله أثناء الرنين والغفوة والتحقق والنجاح.
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { BellRing, Camera, Check, Moon, RotateCcw, Volume2, VolumeX, X } from "lucide-react";
+import { BellRing, Camera, Check, Expand, Images, Moon, RotateCcw, ScanEye, Volume2, VolumeX, X } from "lucide-react";
 import type { VisionCheck } from "../../lib/vision";
 import { VERSES } from "../../lib/sacredTexts";
 
@@ -82,6 +82,11 @@ const TEXT = {
     examplePrayer: "صوّر سجادة الصلاة دليلاً على استعدادك",
     exampleFace: "التقط صورة لوجهك وعيناك مفتوحتان",
     phoneCamera: "أو صوّر بكاميرا الهاتف",
+    gallery: "رفع صورة من المعرض",
+    tapExample: "اضغط لعرض المثال كبيراً ومقارنته بصورتك",
+    viewMine: "صورتك",
+    zoomCaption: "اضغط ✕ للإغلاق",
+    grid: "شبكة التوجيه",
     confirmAnyway: "تأكيد على أي حال",
     tryAgain: "حاول مرة أخرى",
     keepArmed: "المنبه باقٍ لموعده القادم",
@@ -110,6 +115,11 @@ const TEXT = {
     examplePrayer: "Photograph your prayer mat to show you're ready",
     exampleFace: "Take a photo of your face with your eyes open",
     phoneCamera: "Or use your phone's camera app",
+    gallery: "Upload a photo from gallery",
+    tapExample: "Tap to view the example large and compare it with your photo",
+    viewMine: "Your photo",
+    zoomCaption: "Tap ✕ to close",
+    grid: "Guide grid",
     confirmAnyway: "Confirm anyway",
     tryAgain: "Try again",
     keepArmed: "Your alarm stays set for next time",
@@ -277,9 +287,10 @@ export default function AlarmOverlay(props: Props) {
             <div className="mb-4 flex h-20 w-20 items-center justify-center rounded-full bg-gradient-to-br from-emerald-300 to-teal-500 text-black shadow-[0_0_40px_rgba(16,185,129,0.5)]">
               <Check className="h-10 w-10" />
             </div>
-            <h2 className="text-2xl font-black">
-              {tr("mayAllahAccept")} {person} 🤍
+            <h2 className="text-2xl font-black leading-snug">
+              {tr("goToMosque")} 🕌
             </h2>
+            <p className="mt-1 text-base font-bold text-emerald-200">{person}</p>
             <p className="mt-2 text-sm text-white/70">{tr("wellDone")}</p>
             <div className="mt-6 grid w-full grid-cols-3 gap-2">
               {props.tasks.map((task) => (
@@ -313,6 +324,9 @@ function Verification(props: Props) {
   const x = TEXT[language];
   const ar = language === "ar";
   const task = tasks[taskIndex];
+  // مستكشف الصور: عارض مكبّر (مثال/صورتي/مقارنة) + شبكة توجيه قابلة للإخفاء
+  const [viewer, setViewer] = useState<null | "example" | "mine" | "compare">(null);
+  const [showGrid, setShowGrid] = useState(true);
   if (!task) return null;
   const mirrored = task.id === "face";
   const lowConfidence = !!result && !result.valid;
@@ -338,13 +352,34 @@ function Verification(props: Props) {
       </p>
 
       <div className="mt-3 flex items-center gap-3">
-        {/* eslint-disable-next-line @next/next/no-img-element */}
-        <img src={EXAMPLES[task.id]} alt={`${x.example}: ${task.title}`} className="h-20 w-20 shrink-0 rounded-2xl border border-emerald-300/40 object-cover" />
-        <div className="min-w-0">
+        <button
+          type="button"
+          onClick={() => setViewer(capturedImage ? "compare" : "example")}
+          aria-label={x.tapExample}
+          className="relative h-20 w-20 shrink-0 overflow-hidden rounded-2xl border border-emerald-300/40"
+        >
+          {/* eslint-disable-next-line @next/next/no-img-element */}
+          <img src={EXAMPLES[task.id]} alt={`${x.example}: ${task.title}`} className="h-full w-full object-cover" />
+          <span className="absolute inset-x-0 bottom-0 flex items-center justify-center gap-1 bg-black/65 py-0.5 text-[9px] font-bold text-emerald-200">
+            <Expand className="h-3 w-3" /> {x.example}
+          </span>
+        </button>
+        <div className="min-w-0 flex-1">
           <h3 className="text-base font-black">{task.title}</h3>
           <p className="mt-0.5 text-sm leading-relaxed text-white/70">
             {task.id === "water" ? x.exampleWater : task.id === "prayer" ? x.examplePrayer : x.exampleFace}
           </p>
+          <div className="mt-1.5 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setShowGrid((v) => !v)}
+              aria-pressed={showGrid}
+              className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[10px] font-bold ${showGrid ? "bg-emerald-400 text-black" : "bg-white/10 text-white/70"}`}
+            >
+              <ScanEye className="h-3 w-3" /> {x.grid}
+            </button>
+            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+          </div>
         </div>
       </div>
 
@@ -361,9 +396,12 @@ function Verification(props: Props) {
             <PhotoButton label={x.phoneCamera} face={task.id === "face"} onChange={props.onFileUpload} />
           </div>
         ) : capturedImage ? (
-          <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-black">
+          <button type="button" onClick={() => setViewer("compare")} className="relative block aspect-[4/3] w-full overflow-hidden rounded-3xl bg-black text-start" aria-label={x.tapExample}>
             {/* eslint-disable-next-line @next/next/no-img-element */}
             <img src={capturedImage} alt="" className="h-full w-full object-cover" />
+            <span className="absolute end-2 top-2 flex items-center gap-1 rounded-full bg-black/65 px-2 py-1 text-[10px] font-bold text-white">
+              <Expand className="h-3 w-3" /> {x.viewMine}
+            </span>
             {analyzing && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-3 bg-black/70">
                 <span className="h-10 w-10 animate-spin rounded-full border-2 border-emerald-400/30 border-t-emerald-400" />
@@ -378,11 +416,26 @@ function Verification(props: Props) {
                 <span className="shrink-0 rounded-full bg-black/25 px-2 py-0.5 text-xs">{result.confidence}%</span>
               </div>
             )}
-          </div>
+          </button>
         ) : cameraOpen ? (
           <div className="relative aspect-[4/3] overflow-hidden rounded-3xl bg-black">
             <video ref={props.attachVideo} autoPlay playsInline muted className="h-full w-full object-cover" style={{ transform: mirrored ? "scaleX(-1)" : "none" }} />
-            <div className="pointer-events-none absolute inset-6 rounded-2xl border-2 border-white/40" />
+            {showGrid && (
+              <>
+                <div className="pointer-events-none absolute inset-0 grid grid-cols-3 grid-rows-3 opacity-60">
+                  {Array.from({ length: 9 }).map((_, i) => (
+                    <span key={i} className="border border-white/25" />
+                  ))}
+                </div>
+                {task.id === "face" ? (
+                  <div className="pointer-events-none absolute left-1/2 top-1/2 h-[72%] w-[52%] -translate-x-1/2 -translate-y-1/2 rounded-[50%] border-2 border-emerald-300/80" />
+                ) : task.id === "water" ? (
+                  <div className="pointer-events-none absolute left-1/2 top-1/2 h-[46%] w-[62%] -translate-x-1/2 -translate-y-1/2 rounded-2xl border-2 border-emerald-300/80" />
+                ) : (
+                  <div className="pointer-events-none absolute left-1/2 top-1/2 h-[62%] w-[80%] -translate-x-1/2 -translate-y-1/2 rounded-2xl border-2 border-emerald-300/80" />
+                )}
+              </>
+            )}
             <p className="absolute inset-x-3 top-3 rounded-full bg-black/60 px-3 py-1 text-center text-xs text-emerald-200">
               {tr(task.id === "water" ? "aimWater" : task.id === "prayer" ? "aimPrayer" : "aimFace")}
             </p>
@@ -424,14 +477,20 @@ function Verification(props: Props) {
         </div>
       )}
       {cameraError === null && !capturedImage && cameraOpen && (
-        <div className="mt-3 flex items-center gap-2">
-          <button onClick={props.onCapture} className="flex h-16 flex-1 items-center justify-center gap-2 rounded-full bg-white text-lg font-black text-black">
-            <span className="h-5 w-5 rounded-full border-4 border-black" /> {tr("capture")}
-          </button>
-          <button onClick={props.onCloseCamera} className="h-16 rounded-full border border-white/25 px-5 text-sm font-bold">
-            {tr("cancel")}
-          </button>
-        </div>
+        <>
+          <div className="mt-3 flex items-center gap-2">
+            <button onClick={props.onCapture} className="flex h-16 flex-1 items-center justify-center gap-2 rounded-full bg-white text-lg font-black text-black">
+              <span className="h-5 w-5 rounded-full border-4 border-black" /> {tr("capture")}
+            </button>
+            <button onClick={props.onCloseCamera} className="h-16 rounded-full border border-white/25 px-5 text-sm font-bold">
+              {tr("cancel")}
+            </button>
+          </div>
+          <div className="mt-2 flex items-center justify-center gap-2 text-xs">
+            <Images className="h-4 w-4 text-emerald-300" />
+            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+          </div>
+        </>
       )}
 
       {result && !result.valid && result.checks.length > 0 && (
@@ -460,6 +519,37 @@ function Verification(props: Props) {
             </li>
           ))}
         </ul>
+      )}
+
+      {/* مستكشف الصور: عرض مكبّر للمثال أو صورتك أو المقارنة بينهما */}
+      {viewer && (
+        <div className="fixed inset-0 z-[210] flex flex-col bg-black/95 p-4 pt-[max(1rem,env(safe-area-inset-top))]" role="dialog" aria-modal="true" aria-label={x.tapExample}>
+          <div className="flex items-center justify-between">
+            <p className="text-sm font-bold text-emerald-200">{task.title}</p>
+            <button onClick={() => setViewer(null)} aria-label={x.zoomCaption} className="flex h-10 w-10 items-center justify-center rounded-full bg-white/10 hover:bg-white/20">
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <div className={`mt-3 grid flex-1 gap-3 overflow-hidden ${viewer === "compare" && capturedImage ? "grid-cols-2" : "grid-cols-1"}`}>
+            {(viewer === "example" || viewer === "compare") && (
+              <figure className="flex min-h-0 flex-col">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={EXAMPLES[task.id]} alt={`${x.example}: ${task.title}`} className="min-h-0 w-full flex-1 rounded-3xl object-contain" />
+                <figcaption className="py-1.5 text-center text-xs font-bold text-amber-200">{x.example}</figcaption>
+              </figure>
+            )}
+            {(viewer === "mine" || viewer === "compare") && capturedImage && (
+              <figure className="flex min-h-0 flex-col">
+                {/* eslint-disable-next-line @next/next/no-img-element */}
+                <img src={capturedImage} alt={x.viewMine} className="min-h-0 w-full flex-1 rounded-3xl object-contain" />
+                <figcaption className="py-1.5 text-center text-xs font-bold text-emerald-200">{x.viewMine}</figcaption>
+              </figure>
+            )}
+          </div>
+          <p className="pb-[max(0.5rem,env(safe-area-inset-bottom))] text-center text-[11px] text-white/50">
+            {x.zoomCaption} · {task.id === "water" ? x.exampleWater : task.id === "prayer" ? x.examplePrayer : x.exampleFace}
+          </p>
+        </div>
       )}
     </div>
   );

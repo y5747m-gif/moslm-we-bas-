@@ -11,6 +11,15 @@
 
 export type SirenLevel = "gentle" | "annoying" | "extreme" | "verify";
 
+/** نغمات المنبه التي يختارها المستخدم من الإعدادات (نفس المعرّفات في تطبيق أندرويد). */
+export type AlarmToneId = "default" | "bells" | "classic" | "warm" | "urgent";
+
+export const ALARM_TONE_IDS: AlarmToneId[] = ["default", "bells", "classic", "warm", "urgent"];
+
+export function isAlarmToneId(v: unknown): v is AlarmToneId {
+  return typeof v === "string" && (ALARM_TONE_IDS as string[]).includes(v);
+}
+
 const RATE = 22050;
 
 type Wave = "sine" | "square" | "bell";
@@ -38,14 +47,32 @@ function addTone(
   }
 }
 
-/** طول كل حلقة ونغماتها وأقصى شدة لها. */
-function renderLoop(level: SirenLevel): Float32Array {
+/** طول كل حلقة ونغماتها وأقصى شدة لها. النغمة المختارة تلوّن المرحلة الهادئة الأولى، ثم يتصاعد الإزعاج بنفسه. */
+function renderLoop(level: SirenLevel, tone: AlarmToneId = "default"): Float32Array {
   const seconds = { gentle: 2.4, annoying: 1.6, extreme: 1.2, verify: 1.5 }[level];
-  const peak = { gentle: 0.95, annoying: 0.98, extreme: 1, verify: 0.6 }[level];
+  const peak = tone === "urgent" && level === "gentle" ? 1 : { gentle: 0.95, annoying: 0.98, extreme: 1, verify: 0.6 }[level];
   const out = new Float32Array(Math.round(seconds * RATE));
   if (level === "gentle") {
-    for (const base of [0, 1.1]) {
-      [783.99, 987.77, 1318.51].forEach((f, i) => addTone(out, base + i * 0.22, 0.6, f, "bell", 4));
+    if (tone === "bells") {
+      // أجراس فجر عالية متتابعة
+      for (const base of [0, 1.2]) {
+        [1046.5, 1318.51, 1567.98, 2093].forEach((f, i) => addTone(out, base + i * 0.16, 0.55, f, "bell", 3));
+      }
+    } else if (tone === "classic") {
+      // نبضات منبه كلاسيكية منتظمة
+      for (let i = 0; i < 8; i += 1) addTone(out, i * 0.3, 0.14, 880, "square");
+    } else if (tone === "warm") {
+      // نغمة دافئة منخفضة: أوتار ساين طويلة متداخلة
+      for (const base of [0, 1.2]) {
+        [392, 523.25, 659.25].forEach((f) => addTone(out, base, 1.05, f, "sine", 1.2));
+      }
+    } else if (tone === "urgent") {
+      // نبضات سريعة قوية منذ البداية
+      for (let i = 0; i < 12; i += 1) addTone(out, i * 0.2, 0.1, 1567.98, "square");
+    } else {
+      for (const base of [0, 1.1]) {
+        [783.99, 987.77, 1318.51].forEach((f, i) => addTone(out, base + i * 0.22, 0.6, f, "bell", 4));
+      }
     }
   } else if (level === "annoying") {
     for (let i = 0; i < 4; i += 1) addTone(out, i * 0.2, 0.12, 1760, "square");
@@ -90,10 +117,28 @@ function toWav(samples: Float32Array): Blob {
 
 export class Siren {
   private el: HTMLAudioElement | null = null;
-  private urls = new Map<SirenLevel, string>();
+  private urls = new Map<string, string>();
   private level: SirenLevel | null = null;
+  private tone: AlarmToneId = "default";
   private duckTimer: ReturnType<typeof setTimeout> | null = null;
   private primed = false;
+
+  /** اختر نغمة المنبه من الإعدادات. إن كان المنبه يرنّ الآن تُعاد النغمة فوراً. */
+  setTone(tone: AlarmToneId): void {
+    if (!isAlarmToneId(tone) || tone === this.tone) {
+      if (isAlarmToneId(tone)) this.tone = tone;
+      return;
+    }
+    this.tone = tone;
+    // حرّر الحلقات القديمة حتى تُولَّد بنغماتها الجديدة عند الحاجة
+    for (const url of this.urls.values()) URL.revokeObjectURL(url);
+    this.urls.clear();
+    if (this.level && this.el) this.el.src = this.url(this.level);
+  }
+
+  getTone(): AlarmToneId {
+    return this.tone;
+  }
 
   private element(): HTMLAudioElement {
     if (!this.el) {
@@ -110,10 +155,11 @@ export class Siren {
   }
 
   private url(level: SirenLevel): string {
-    let url = this.urls.get(level);
+    const key = `${this.tone}:${level}`;
+    let url = this.urls.get(key);
     if (!url) {
-      url = URL.createObjectURL(toWav(renderLoop(level)));
-      this.urls.set(level, url);
+      url = URL.createObjectURL(toWav(renderLoop(level, this.tone)));
+      this.urls.set(key, url);
     }
     return url;
   }

@@ -86,6 +86,8 @@
     <!-- Permissions - صلاحيات منبه الفجر الذكي -->
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- تحديث التطبيق من داخله: تثبيت النسخة الجديدة فوق الحالية -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- الاهتزاز أثناء الرنين -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <!-- الكاميرا للتحقق بالتصوير (صنبور المياه + المصلاة + الوجه) -->

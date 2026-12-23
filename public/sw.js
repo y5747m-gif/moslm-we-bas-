@@ -1,8 +1,8 @@
-// HatSally - هتصلي يعني هتصلي - Service Worker v12
+// HatSally - هتصلي يعني هتصلي - Service Worker v14
 // Features: Auto update, browser-only best-effort reminders, offline face models
 importScripts("/alarm-engine-config.js");
-const CACHE_NAME = "hatsally-v12-5.4.0";
-const APP_VERSION = "5.4.0";
+const CACHE_NAME = "hatsally-v14-5.6.0";
+const APP_VERSION = "5.6.0";
 const PRECACHE_URLS = [
   "/",
   "/icons/icon-192x192.png",
@@ -423,7 +423,7 @@ self.addEventListener("activate", (event) => {
         // We show it always on activation to inform users
         console.log(`[SW ${APP_VERSION}] Showing update notification`);
         return self.registration.showNotification("🎉 تم تحديث هتصلي", {
-          body: "وصل الإصدار " + APP_VERSION + ": القرآن الكريم، والأربعون النووية، ومنبه لا يصمت.",
+          body: "وصل الإصدار " + APP_VERSION + " — افتح التطبيق الآن لمعرفة ما الجديد وتحديثه بضغطة واحدة.",
           icon: "/icons/icon-192x192.png",
           badge: "/icons/icon-192x192.png",
           tag: "hatsally-update",
@@ -450,7 +450,7 @@ self.addEventListener("fetch", (event) => {
 
   if (request.method !== "GET" || url.protocol === "chrome-extension:") return;
   // ملف APK ومعلوماته دائماً من الشبكة (لا نسخ قديمة من الكاش)
-  if (url.pathname.startsWith("/downloads/")) return;
+  if (url.pathname.startsWith("/downloads/") || url.pathname.startsWith("/updates/")) return;
 
   // For navigation requests (HTML), always try network first to get latest version - crucial for auto-updates
   if (request.mode === "navigate" || request.destination === "document") {
