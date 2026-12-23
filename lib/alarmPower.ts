@@ -96,6 +96,10 @@ export interface AlarmPowerPlugin {
   startRinging(): Promise<NativeAlarmState>;
   stopRinging(): Promise<NativeAlarmState>;
   snooze(options: { seconds: number }): Promise<NativeAlarmState>;
+  /** تنزيل نسخة APK أحدث عبر DownloadManager النظام (يظهر في شريط الإشعارات) */
+  downloadUpdateApk(options: { url: string }): Promise<{ downloadId: number }>;
+  /** فتح مثبّت النظام لملف التحديث المنزّل (تثبيت فوق النسخة الحالية) */
+  openUpdateInstaller(): Promise<{ opened: boolean; needsPermission: boolean }>;
   testRing(options: { delaySeconds: number }): Promise<NativeAlarmState & { testAt: number; testWasArmed: boolean }>;
   hasFullScreenIntent(): Promise<{ value: boolean }>;
   openFullScreenIntentSettings(): Promise<void>;

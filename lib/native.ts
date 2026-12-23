@@ -317,6 +317,42 @@ export async function testNativeRing(delaySeconds = 20): Promise<NativeAlarmStat
   }
 }
 
+/**
+ * تحديث التطبيق من داخله 🔄
+ * ------------------------------------------------------------------
+ * داخل APK: يُنزَّل الـ APK الأحدث بـ DownloadManager النظام (يظهر
+ * تقدمه في شريط الإشعارات)، ثم يفتح مثبّت النظام للتثبيت فوق النسخة
+ * الحالية — نفس التوقيع يعني بقاء البيانات وإعدادات المنبه كما هي،
+ * فلا حذف ولا إعادة إعداد. أي فشل (نسخة قديمة بدون الميزة، لا محرك
+ * أصلي) يُرجع false فيتولى المستدعي فتح رابط التنزيل في المتصفح.
+ */
+export async function downloadUpdateApk(url: string): Promise<boolean> {
+  if (!isNativeApp() || !url.startsWith("https://")) return false;
+  if (!(await nativeEngineAvailable())) return false;
+  try {
+    const r = await AlarmPower.downloadUpdateApk({ url });
+    console.log("⬇️ [Native] update APK download started:", r?.downloadId);
+    return true;
+  } catch (e) {
+    console.warn("[Native] downloadUpdateApk failed:", e);
+    return false;
+  }
+}
+
+/** فتح مثبّت النظام لملف التحديث المنزّل. `needsPermission` = أندرويد ينتظر إذن «التثبيت من مصادر غير معروفة». */
+export async function openUpdateInstaller(): Promise<{ opened: boolean; needsPermission: boolean }> {
+  const fail = { opened: false, needsPermission: false };
+  if (!isNativeApp()) return fail;
+  if (!(await nativeEngineAvailable())) return fail;
+  try {
+    const r = await AlarmPower.openUpdateInstaller();
+    return { opened: r?.opened === true, needsPermission: r?.needsPermission === true };
+  } catch (e) {
+    console.warn("[Native] openUpdateInstaller failed:", e);
+    return fail;
+  }
+}
+
 /** إلغاء كل شيء: الجدولة + الحارس + الإشعار المثبت + الرنين */
 export async function cancelNativeAlarm(): Promise<void> {
   if (!isNativeApp()) return;

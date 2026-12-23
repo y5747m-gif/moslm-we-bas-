@@ -41,6 +41,7 @@ import {
   GraduationCap,
   ExternalLink,
   Music,
+  RefreshCw,
 } from "lucide-react";
 import { verifyCapture, warmUpVerification, type VerifyTask } from "../lib/verify";
 import { decideAlarm, computeNextRing, getTodayKey } from "../lib/schedule";
@@ -50,6 +51,8 @@ import DhikrPanel from "./components/DhikrPanel";
 import QuranReader from "./components/QuranReader";
 import NawawiReader from "./components/NawawiReader";
 import { NewYearOpening, SeasonCards, FatwaOnEntry } from "./components/Season";
+import { APP_VERSION, compareVersions, notesNewerThan, type ReleaseNote } from "../lib/releaseNotes";
+import { fetchRemoteUpdate, type RemoteUpdate } from "../lib/updates";
 import AlarmOverlay, { type OverlayStage } from "./components/AlarmOverlay";
 import { Siren, VIBRATION, isAlarmToneId, type AlarmToneId, type SirenLevel } from "../lib/alarmSound";
 import {
@@ -82,6 +85,8 @@ import {
   requestNativePermissions,
   guardBackButtonWhileRinging,
   onNativeAlarmTap,
+  downloadUpdateApk,
+  openUpdateInstaller,
   getApkInfo,
   APK_RELEASE_URL,
   type ApkInfo,
@@ -280,6 +285,23 @@ const translations = {
     tonePreview: "معاينة",
     tonePlaying: "تُسمَع الآن…",
     toneSaved: "النغمة محفوظة — ستُستخدم في الرنين القادم",
+    updateAvailableTitle: "تحديث جديد متوفر 🎉",
+    updateAvailableMsg: "وصل إصدار أحدث من هتصلي مع تحسينات جديدة — حدّث الآن بضغطة واحدة دون حذف بياناتك أو إعدادات منبهك",
+    updateNowBtn: "حدّث الآن",
+    updateLaterBtn: "لاحقاً",
+    whatsNewTitle: "ما الجديد في هتصلي؟",
+    whatsNewClose: "رائع — ابدأ",
+    checkUpdatesNow: "فحص عن تحديثات",
+    checkingUpdate: "جارٍ الفحص عن آخر نسخة…",
+    upToDateMsg: "أنت على آخر نسخة ✓",
+    currentVersionLabel: "نسختك الحالية",
+    latestVersionLabel: "أحدث نسخة منشورة",
+    updateDownloadStarted: "بدأ تنزيل التحديث — تابع التقدم في شريط الإشعارات، وعند اكتماله اضغط «تثبيت التحديث»",
+    updateInstallBtn: "تثبيت التحديث",
+    updateInstallPermission: "اسمح للتطبيق بالتثبيت من «مصادر غير معروفة» في الإعدادات التي فُتحت الآن، ثم عد واضغط «تثبيت التحديث» مرة أخرى",
+    updateCheckFailed: "تعذّر الفحص الآن — تحقق من الإنترنت وحاول مجدداً",
+    updateSectionTitle: "تحديثات التطبيق 🔄",
+    updateSectionDesc: "يفحص التطبيق تلقائياً عند فتحه إن وُجدت نسخة أحدث، ويعرض لك ما الجديد قبل التحديث. التحديث يثبّت فوق النسخة الحالية فتبقى كل بياناتك وإعدادات منبهك.",
     wellDone: "أحسنت! أثبت استيقاظك ووضوءك",
     nowPray: "الآن قم لصلاة الفجر، فهي خير من النوم",
     wakeTimeLabel: "وقت الاستيقاظ",
@@ -657,6 +679,23 @@ const translations = {
     tonePreview: "Preview",
     tonePlaying: "Playing now…",
     toneSaved: "Tone saved — it will be used at the next ring",
+    updateAvailableTitle: "A new update is available 🎉",
+    updateAvailableMsg: "A newer HatSally release is here — update now in one tap without losing your data or alarm settings",
+    updateNowBtn: "Update now",
+    updateLaterBtn: "Later",
+    whatsNewTitle: "What's new in HatSally?",
+    whatsNewClose: "Great — let's go",
+    checkUpdatesNow: "Check for updates",
+    checkingUpdate: "Checking for the latest version…",
+    upToDateMsg: "You are on the latest version ✓",
+    currentVersionLabel: "Your current version",
+    latestVersionLabel: "Latest published version",
+    updateDownloadStarted: "Update download started — follow it in the notification shade, then tap “Install update” when it finishes",
+    updateInstallBtn: "Install update",
+    updateInstallPermission: "Allow installs from “unknown sources” for this app in the settings that just opened, then come back and tap “Install update” again",
+    updateCheckFailed: "Check failed — verify your connection and try again",
+    updateSectionTitle: "App updates 🔄",
+    updateSectionDesc: "The app automatically checks on open whether a newer build exists and shows you what's new before updating. Updates install over your current copy, keeping all your data and alarm settings.",
     wellDone: "Well done! You proved you're awake and made wudu",
     nowPray: "Now go pray Fajr, it's better than sleep",
     wakeTimeLabel: "Wake time",
@@ -977,7 +1016,14 @@ export default function Page() {
   const [showUpdateBanner, setShowUpdateBanner] = useState(false);
   const [updateInfo, setUpdateInfo] = useState<{ version: string; message: string } | null>(null);
   const [justUpdated, setJustUpdated] = useState(false);
-  const [appVersion] = useState("5.5.0");
+  const [appVersion] = useState(APP_VERSION);
+  // نظام التحديثات: رسالة ما الجديد + فحص النسخة البعيدة + تنفيذ التحديث
+  const [whatsNewNotes, setWhatsNewNotes] = useState<ReleaseNote[]>([]);
+  const [showWhatsNew, setShowWhatsNew] = useState(false);
+  const [remoteUpdate, setRemoteUpdate] = useState<RemoteUpdate | null>(null);
+  const [updateChecking, setUpdateChecking] = useState(false);
+  const [updateMsg, setUpdateMsg] = useState<string | null>(null);
+  const [updateAction, setUpdateAction] = useState<"idle" | "downloading" | "downloaded">("idle");
 
   // Native APK + real APK download states
   const [isNativeApp, setIsNativeApp] = useState(false);
@@ -1318,6 +1364,97 @@ export default function Page() {
       if (updateCheckInterval) clearInterval(updateCheckInterval);
     };
   }, [language, appVersion]);
+
+  /** فحص النسخة البعيدة: يعرض بنر التحديث (ويُشعِر في شريط النظام داخل APK مرة لكل نسخة) */
+  const checkForRemoteUpdate = useCallback(
+    async (manual = false): Promise<RemoteUpdate | null> => {
+      if (manual) setUpdateChecking(true);
+      try {
+        try { localStorage.setItem("hatsally-last-update-check", String(Date.now())); } catch {}
+        const found = await fetchRemoteUpdate(APP_VERSION, { native: isNativeApp });
+        if (found) {
+          setRemoteUpdate(found);
+          setUpdateMsg(null);
+          try {
+            const dismissed = localStorage.getItem("hatsally-update-dismissed-version");
+            const notifiedKey = `hatsally-update-notified-${found.version}`;
+            if (isNativeApp && dismissed !== found.version && !localStorage.getItem(notifiedKey)) {
+              localStorage.setItem(notifiedKey, "true");
+              void notifyNative(
+                language === "ar" ? "🎉 تحديث جديد من هتصلي" : "🎉 New HatSally update",
+                language === "ar"
+                  ? `وصل إصدار ${found.version} — افتح التطبيق للتحديث بضغطة واحدة`
+                  : `Version ${found.version} is ready — open the app to update in one tap`
+              );
+            }
+          } catch {}
+          return found;
+        }
+        if (manual) setUpdateMsg(t.upToDateMsg);
+        return null;
+      } catch {
+        if (manual) setUpdateMsg(t.updateCheckFailed);
+        return null;
+      } finally {
+        if (manual) setUpdateChecking(false);
+      }
+    },
+    [isNativeApp, language, t.upToDateMsg, t.updateCheckFailed]
+  );
+
+  // رسالة «ما الجديد»: تظهر مرة واحدة بعد أي تحديث (نسخة أحدث من آخر نسخة رآها المستخدم)
+  useEffect(() => {
+    if (!hydrated) return;
+    try {
+      const seen = localStorage.getItem("hatsally-seen-version");
+      let from = seen;
+      if (!seen) {
+        // مستخدم قديم بلا سجل نسخ: إن كان على جهازه أي إعدادات فهو يعرف نسخة 5.5.0 كأساس
+        const hasPriorData =
+          localStorage.getItem("hatsally-user-name") ||
+          localStorage.getItem("hatsally-alarm-active") ||
+          localStorage.getItem("hatsally-installed");
+        from = hasPriorData ? "5.5.0" : APP_VERSION;
+        if (!hasPriorData) localStorage.setItem("hatsally-seen-version", APP_VERSION);
+      }
+      if (from && compareVersions(APP_VERSION, from) > 0) {
+        const notes = notesNewerThan(from);
+        if (notes.length) {
+          setWhatsNewNotes(notes);
+          const id = setTimeout(() => setShowWhatsNew(true), 1600);
+          return () => clearTimeout(id);
+        }
+        localStorage.setItem("hatsally-seen-version", APP_VERSION);
+      }
+    } catch {}
+  }, [hydrated]);
+
+  // فحص النسخة البعيدة عند فتح التطبيق وعند العودة إليه (مرة كل ساعة كحد أقصى)
+  useEffect(() => {
+    if (!hydrated) return;
+    let cancelled = false;
+    const run = () => {
+      if (cancelled || document.hidden) return;
+      void checkForRemoteUpdate(false);
+    };
+    const first = setTimeout(run, isNativeApp ? 2500 : 4000);
+    const onVisible = () => {
+      if (document.hidden) return;
+      try {
+        const last = parseInt(localStorage.getItem("hatsally-last-update-check") || "0", 10);
+        if (Date.now() - last < 60 * 60 * 1000) return;
+      } catch {}
+      run();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    window.addEventListener("focus", onVisible);
+    return () => {
+      cancelled = true;
+      clearTimeout(first);
+      document.removeEventListener("visibilitychange", onVisible);
+      window.removeEventListener("focus", onVisible);
+    };
+  }, [hydrated, isNativeApp, checkForRemoteUpdate]);
 
   useEffect(() => {
     localStorage.setItem("hatsally-lang", language);
@@ -2424,6 +2561,64 @@ export default function Page() {
     }, 2800);
   };
 
+  /** إغلاق رسالة ما الجديد وتثبيت النسخة المرئية */
+  const closeWhatsNew = () => {
+    setShowWhatsNew(false);
+    try { localStorage.setItem("hatsally-seen-version", APP_VERSION); } catch {}
+  };
+
+  /** تأجيل التحديث لهذه النسخة تحديداً (يبقى زر التحديث في الإعدادات ظاهراً دائماً) */
+  const dismissRemoteUpdate = () => {
+    if (remoteUpdate) {
+      try { localStorage.setItem("hatsally-update-dismissed-version", remoteUpdate.version); } catch {}
+    }
+    setRemoteUpdate(null);
+    setUpdateAction("idle");
+  };
+
+  /**
+   * تنفيذ التحديث بضغطة واحدة:
+   *  - الويب/PWA: تحديث الـ SW وإعادة التحميل (الكود الجديد يصلك وحده)
+   *  - داخل APK: تنزيل عبر DownloadManager النظام، ثم تثبيت فوق النسخة الحالية
+   */
+  const handleApplyUpdate = async () => {
+    if (!remoteUpdate || updateAction === "downloading") return;
+    if (!isNativeApp) {
+      try {
+        if ("serviceWorker" in navigator) {
+          const reg = await navigator.serviceWorker.ready;
+          await reg.update().catch(() => {});
+          if (reg.waiting) reg.waiting.postMessage({ type: "SKIP_WAITING" });
+        }
+      } catch {}
+      // layout يعيد التحميل عند controllerchange؛ وهذا احتياط إن لم يحدث
+      setTimeout(() => window.location.reload(), 1800);
+      return;
+    }
+    setUpdateAction("downloading");
+    const started = await downloadUpdateApk(remoteUpdate.downloadUrl);
+    if (started) {
+      setUpdateAction("downloaded");
+      return;
+    }
+    // نسخة APK قديمة بلا ميزة التنزيل الداخلي: افتح رابط التنزيل في المتصفح
+    setUpdateAction("idle");
+    try { window.open(remoteUpdate.downloadUrl, "_blank"); } catch {}
+  };
+
+  /** فتح مثبّت النظام لملف التحديث المنزّل داخل APK */
+  const handleInstallUpdate = async () => {
+    const r = await openUpdateInstaller();
+    if (r.needsPermission) {
+      alert(t.updateInstallPermission);
+      setUpdateAction("downloaded");
+      return;
+    }
+    if (!r.opened) {
+      try { window.open(remoteUpdate?.downloadUrl || APK_RELEASE_URL, "_blank"); } catch {}
+    }
+  };
+
   const startDemo = () => {
     siren().prime();
     if (!userName) setUserName(language === "ar" ? "أحمد" : "Ahmed");
@@ -2521,6 +2716,61 @@ export default function Page() {
           <Check className="w-4 h-4" />
           <span className="font-medium">{t.installedBadge}</span>
           <span className="w-1 h-1 bg-emerald-400 rounded-full animate-pulse" />
+        </div>
+      )}
+
+      {/* بنر «تحديث جديد متوفر» — يظهر حتى يحدّث المستخدم أو يؤجله لهذه النسخة */}
+      {remoteUpdate && (
+        <div className="relative z-[66] bg-gradient-to-r from-emerald-600 via-teal-600 to-emerald-700 text-white px-4 py-3 shadow-xl">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 shrink-0 rounded-xl bg-white/20 flex items-center justify-center">
+              <RefreshCw className={`w-5 h-5 ${updateAction === "downloading" ? "animate-spin" : ""}`} />
+            </div>
+            <div className="flex-1 min-w-0">
+              <p className="font-bold text-sm flex flex-wrap items-center gap-2">
+                {t.updateAvailableTitle}
+                <span className="text-[10px] px-2 py-0.5 rounded-full bg-white/20">v{remoteUpdate.version}</span>
+                {remoteUpdate.sizeLabel && <span className="text-[10px] opacity-80">({remoteUpdate.sizeLabel})</span>}
+              </p>
+              <p className="text-xs opacity-90 leading-relaxed">
+                {updateAction === "downloaded" ? t.updateDownloadStarted : t.updateAvailableMsg}
+              </p>
+              {updateAction !== "downloaded" &&
+                (() => {
+                  const first = (language === "ar" ? remoteUpdate.notes[0]?.ar : remoteUpdate.notes[0]?.en)?.[0];
+                  return first ? <p className="text-[11px] opacity-80 truncate">✨ {first}</p> : null;
+                })()}
+            </div>
+            <div className="flex shrink-0 items-center gap-2">
+              {updateAction === "downloaded" ? (
+                <button
+                  onClick={() => void handleInstallUpdate()}
+                  className="px-4 py-2 rounded-full bg-white text-emerald-700 font-bold text-xs hover:bg-white/90 transition flex items-center gap-1.5 shadow-lg"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  {t.updateInstallBtn}
+                </button>
+              ) : (
+                <button
+                  onClick={() => void handleApplyUpdate()}
+                  disabled={updateAction === "downloading"}
+                  className="px-4 py-2 rounded-full bg-white text-emerald-700 font-bold text-xs hover:bg-white/90 transition flex items-center gap-1.5 shadow-lg disabled:opacity-60"
+                >
+                  <RefreshCw className={`w-3.5 h-3.5 ${updateAction === "downloading" ? "animate-spin" : ""}`} />
+                  {updateAction === "downloading" ? (language === "ar" ? "جارٍ التنزيل…" : "Downloading…") : t.updateNowBtn}
+                </button>
+              )}
+              {updateAction !== "downloaded" && (
+                <button
+                  onClick={dismissRemoteUpdate}
+                  aria-label={t.updateLaterBtn}
+                  className="w-8 h-8 rounded-full bg-white/20 flex items-center justify-center hover:bg-white/30 transition"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
+          </div>
         </div>
       )}
 
@@ -3521,6 +3771,79 @@ export default function Page() {
               </div>
               <p className={`mt-3 flex items-center gap-1.5 text-[11px] ${textFaint}`}><Check className="w-3.5 h-3.5 text-emerald-500" />{t.toneSaved}</p>
             </div>
+            {/* تحديثات التطبيق: الحالة الحالية + فحص يدوي + تنفيذ التحديث */}
+            <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
+              <h3 className="font-bold text-base flex items-center gap-2 mb-2"><RefreshCw className="w-5 h-5 text-emerald-500" />{t.updateSectionTitle}</h3>
+              <p className={`text-[11px] leading-relaxed ${textFaint} mb-4`}>{t.updateSectionDesc}</p>
+              <div className="grid sm:grid-cols-2 gap-2 mb-4">
+                <div className={`rounded-xl p-3 border ${isDark ? "bg-black/30 border-white/10" : "bg-zinc-50 border-zinc-200"}`}>
+                  <p className={`text-[10px] font-bold ${textFaint}`}>{t.currentVersionLabel}</p>
+                  <p className="font-mono font-black text-base mt-0.5">v{appVersion}</p>
+                </div>
+                <div className={`rounded-xl p-3 border ${remoteUpdate ? (isDark ? "bg-emerald-500/10 border-emerald-500/40" : "bg-emerald-50 border-emerald-300") : isDark ? "bg-black/30 border-white/10" : "bg-zinc-50 border-zinc-200"}`}>
+                  <p className={`text-[10px] font-bold ${textFaint}`}>{t.latestVersionLabel}</p>
+                  <p className="font-mono font-black text-base mt-0.5">
+                    v{remoteUpdate?.version || appVersion}
+                    {updateChecking && <span className="text-xs font-sans font-bold"> …</span>}
+                  </p>
+                </div>
+              </div>
+              {remoteUpdate && (
+                <div className={`mb-4 max-h-44 overflow-y-auto rounded-xl p-3 border ${isDark ? "bg-black/30 border-white/10" : "bg-white border-zinc-200"}`}>
+                  {remoteUpdate.notes.map((note) => (
+                    <div key={note.version} className="mb-2 last:mb-0">
+                      <p className="text-[11px] font-black text-emerald-500 mb-1">v{note.version}</p>
+                      <ul className="space-y-1">
+                        {(language === "ar" ? note.ar : note.en).map((item) => (
+                          <li key={item} className="flex items-start gap-2 text-[11px] leading-relaxed">
+                            <Check className="w-3.5 h-3.5 mt-0.5 shrink-0 text-emerald-500" />
+                            <span>{item}</span>
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))}
+                </div>
+              )}
+              {updateMsg && (
+                <p className={`mb-3 flex items-center gap-1.5 text-[11px] font-bold ${updateMsg === t.upToDateMsg ? "text-emerald-500" : "text-amber-500"}`}>
+                  <Check className="w-3.5 h-3.5" />
+                  {updateMsg}
+                </p>
+              )}
+              <div className="flex flex-wrap gap-2">
+                <button
+                  onClick={() => void checkForRemoteUpdate(true)}
+                  disabled={updateChecking}
+                  className={`h-11 rounded-full px-5 font-bold text-xs flex items-center gap-2 transition disabled:opacity-60 ${isDark ? "bg-white/10 hover:bg-white/15" : "bg-zinc-900 text-white hover:bg-zinc-800"}`}
+                >
+                  <RotateCcw className={`w-4 h-4 ${updateChecking ? "animate-spin" : ""}`} />
+                  {updateChecking ? t.checkingUpdate : t.checkUpdatesNow}
+                </button>
+                {remoteUpdate &&
+                  (updateAction === "downloaded" ? (
+                    <button
+                      onClick={() => void handleInstallUpdate()}
+                      className="h-11 rounded-full px-5 bg-gradient-to-br from-emerald-400 to-teal-600 text-black font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/25"
+                    >
+                      <Check className="w-4 h-4" />
+                      {t.updateInstallBtn}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => void handleApplyUpdate()}
+                      disabled={updateAction === "downloading"}
+                      className="h-11 rounded-full px-5 bg-gradient-to-br from-emerald-400 to-teal-600 text-black font-black text-xs flex items-center gap-2 shadow-lg shadow-emerald-500/25 disabled:opacity-60"
+                    >
+                      <RefreshCw className={`w-4 h-4 ${updateAction === "downloading" ? "animate-spin" : ""}`} />
+                      {updateAction === "downloading" ? (language === "ar" ? "جارٍ التنزيل…" : "Downloading…") : `${t.updateNowBtn} (v${remoteUpdate.version})`}
+                    </button>
+                  ))}
+              </div>
+              {updateAction === "downloaded" && (
+                <p className={`mt-3 text-[11px] leading-relaxed ${textFaint}`}>{t.updateDownloadStarted}</p>
+              )}
+            </div>
           </div>
         </div>
       </section>
@@ -4017,7 +4340,42 @@ export default function Page() {
         onSetAlarm={() => goToTab("alarm")}
         onReadQuran={() => setReader("quran")}
       />
-      <FatwaOnEntry language={language} dark={isDark} />
+            <FatwaOnEntry language={language} dark={isDark} />
+
+      {/* رسالة «ما الجديد» بعد أي تحديث — تظهر مرة واحدة لكل نسخة */}
+      {showWhatsNew && whatsNewNotes.length > 0 && (
+        <div className="fixed inset-0 z-[115] flex items-end justify-center p-4 sm:items-center" role="dialog" aria-modal="true" aria-labelledby="whatsnew-title" dir={isRTL ? "rtl" : "ltr"}>
+          <button aria-label={t.whatsNewClose} onClick={closeWhatsNew} className="absolute inset-0 bg-black/75 backdrop-blur-sm" />
+          <div className={`relative w-full max-w-md ${isDark ? "glass-dark" : "bg-white border border-zinc-200 shadow-2xl"} rounded-[2rem] p-6 animate-dhikr-in`}>
+            <div className="flex items-center gap-3 mb-4">
+              <div className="w-12 h-12 shrink-0 rounded-2xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center text-xl shadow-lg shadow-emerald-500/25">🎉</div>
+              <div>
+                <h2 id="whatsnew-title" className="text-lg font-black leading-tight">{t.whatsNewTitle}</h2>
+                <p className={`text-[11px] ${textFaint}`}>{t.appUpdatedDesc} • v{appVersion}</p>
+              </div>
+            </div>
+            <div className="max-h-[45vh] space-y-4 overflow-y-auto pe-1">
+              {whatsNewNotes.map((note) => (
+                <div key={note.version}>
+                  <p className="text-xs font-black text-emerald-500 mb-1.5">v{note.version}</p>
+                  <ul className="space-y-1.5">
+                    {(language === "ar" ? note.ar : note.en).map((item) => (
+                      <li key={item} className="flex items-start gap-2 text-[13px] leading-relaxed">
+                        <Check className="w-4 h-4 mt-0.5 shrink-0 text-emerald-500" />
+                        <span>{item}</span>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ))}
+            </div>
+            <button onClick={closeWhatsNew} className="mt-5 flex h-12 w-full items-center justify-center gap-2 rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 font-black text-sm text-black shadow-lg shadow-emerald-500/25 hover:scale-[1.01] transition">
+              <Check className="w-4 h-4" />
+              {t.whatsNewClose}
+            </button>
+          </div>
+        </div>
+      )}
 
       <DhikrPanel open={showDhikr} onClose={() => setShowDhikr(false)} language={language} />
     </div>

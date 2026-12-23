@@ -1,0 +1,25 @@
+{
+  "version": "5.6.0",
+  "downloadUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest/download/hatsally.apk",
+  "releasePageUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest",
+  "updatedAt": "2026-12-23T12:14:17.657Z",
+  "notes": [
+    {
+      "version": "5.6.0",
+      "ar": [
+        "إشعار داخل التطبيق عند توفر تحديث جديد مع تفاصيل ما الجديد وزر تحديث بضغطة واحدة",
+        "فحص تلقائي للنسخة الجديدة عند فتح التطبيق (وتطبيق أندرويد يفحص النسخة البعيدة فعلياً)",
+        "تحديث تطبيق أندرويد من داخل التطبيق: تنزيل ثم تثبيت فوق النسخة الحالية دون حذف بياناتك أو إعدادات منبهك",
+        "رسالة «ما الجديد» تظهر مرة واحدة بعد كل تحديث تلخص أهم التغييرات",
+        "زر فحص التحديثات يدوياً في صفحة الإعدادات مع حالة النسخة الحالية"
+      ],
+      "en": [
+        "In-app notice when a new update is available, with change details and a one-tap update button",
+        "Automatic check for a newer build when the app opens (the Android app really checks the remote build)",
+        "Update the Android app from inside the app: download, then install over your current copy — your data and alarm settings are kept",
+        "A “What's new” message after every update summarizing the changes",
+        "A manual “Check for updates” button in Settings showing your current version status"
+      ]
+    }
+  ]
+}

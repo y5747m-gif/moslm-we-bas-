@@ -50,6 +50,7 @@ public final class AlarmStore {
     private static final String K_SNOOZE_UNTIL = "snoozeUntil";
     private static final String K_FIRST_RING = "firstRingAt";
     private static final String K_CAPPED = "ringCapped";
+    private static final String K_UPDATE_DOWNLOAD_ID = "updateDownloadId";
 
     /** مرة واحدة لكل عملية: نقل الإعدادات القديمة إلى تخزين الإقلاع المباشر */
     private static volatile boolean migrated = false;
@@ -262,6 +263,15 @@ public final class AlarmStore {
     /** انتهت جلسة الرنين (تحقّق ناجح أو رنين جديد) */
     public static void clearRingSession(Context ctx) {
         prefs(ctx).edit().remove(K_FIRST_RING).remove(K_CAPPED).remove(K_SNOOZE_UNTIL).commit();
+    }
+
+    /** معرّف تنزيل تحديث التطبيق الأحدث عبر DownloadManager (0 = لا شيء) */
+    public static void setUpdateDownloadId(Context ctx, long id) {
+        prefs(ctx).edit().putLong(K_UPDATE_DOWNLOAD_ID, id).commit();
+    }
+
+    public static long updateDownloadId(Context ctx) {
+        return prefs(ctx).getLong(K_UPDATE_DOWNLOAD_ID, 0L);
     }
 
     public static void setScheduledAt(Context ctx, long millis) {

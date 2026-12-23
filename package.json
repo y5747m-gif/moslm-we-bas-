@@ -1,6 +1,6 @@
 {
   "name": "hatsally-fajr-alarm",
-  "version": "5.5.0",
+  "version": "5.6.0",
   "private": true,
   "description": "هتصلي يعني هتصلي - منبه الفجر الذكي (PWA + تطبيق أندرويد APK أصلي)",
   "scripts": {
@@ -19,6 +19,7 @@
     "test:vision": "npx tsx scripts/vision-test.ts",
     "test:alarm": "npx tsx scripts/schedule-test.ts",
     "test:session": "npx tsx scripts/session-test.ts",
+    "generate:updates": "tsx scripts/generate-update-manifest.ts",
     "test": "npm run test:alarm && npm run test:session"
   },
   "dependencies": {
