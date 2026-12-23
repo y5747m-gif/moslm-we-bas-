@@ -1,8 +1,11 @@
 {
   "version": "5.6.0",
+  "versionCode": 56000,
+  "sizeLabel": "6.1 MB",
+  "sizeBytes": 6422945,
   "downloadUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest/download/hatsally.apk",
   "releasePageUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest",
-  "updatedAt": "2026-12-23T12:14:17.657Z",
+  "updatedAt": "2026-12-23T12:19:58.998Z",
   "notes": [
     {
       "version": "5.6.0",
