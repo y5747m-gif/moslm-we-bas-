@@ -54,6 +54,9 @@ import { NewYearOpening, SeasonCards, FatwaOnEntry } from "./components/Season";
 import { APP_VERSION, compareVersions, notesNewerThan, type ReleaseNote } from "../lib/releaseNotes";
 import { fetchRemoteUpdate, type RemoteUpdate } from "../lib/updates";
 import AlarmOverlay, { type OverlayStage } from "./components/AlarmOverlay";
+import CustomTonePicker from "./components/CustomTonePicker";
+import { loadWebTone, pickNativeTone, removeWebTone, saveWebTone, toneError, type ToneError, type ToneSource } from "../lib/customTone";
+import { AlarmPower } from "../lib/alarmPower";
 import { Siren, VIBRATION, isAlarmToneId, type AlarmToneId, type SirenLevel } from "../lib/alarmSound";
 import {
   SESSION_KEY,
@@ -281,7 +284,7 @@ const translations = {
     youtubeChannelDesc: "دروس وخطب في العقيدة والفقه والسلوك، وشرح رياض الصالحين وجامع العلوم والحكم وما لا يسع المسلم جهله — شاهدها على يوتيوب",
     youtubeWatch: "مشاهدة القناة على يوتيوب",
     toneTitle: "نغمة المنبه 🔊",
-    toneDesc: "اختر صوت المنبه الذي يوقظك واسمع معاينة له. النغمة تُحفظ وتُستخدم في الرنين القادم، وفي تطبيق أندرويد تُطبَّق على صوت جهازك الأصلي.",
+    toneDesc: "اختر نغمة من هاتفك أو من نغمات التطبيق واسمع معاينة لها. النغمة تُحفظ وتُستخدم في الرنين القادم، وفي تطبيق أندرويد تُطبَّق على صوت جهازك الأصلي.",
     tonePreview: "معاينة",
     tonePlaying: "تُسمَع الآن…",
     toneSaved: "النغمة محفوظة — ستُستخدم في الرنين القادم",
@@ -675,7 +678,7 @@ const translations = {
     youtubeChannelDesc: "Lessons and lectures on creed, fiqh and conduct, including Riyad as-Salihin, Jami' al-Ulum wa'l-Hikam and more — watch them on YouTube",
     youtubeWatch: "Watch the channel on YouTube",
     toneTitle: "Alarm tone 🔊",
-    toneDesc: "Choose the sound that wakes you and preview it. The tone is saved for the next ring; in the Android app it maps to your phone's native sound.",
+    toneDesc: "Choose a tone from your phone or from the app, and preview it. The tone is saved for the next ring; in the Android app it maps to your phone's native sound.",
     tonePreview: "Preview",
     tonePlaying: "Playing now…",
     toneSaved: "Tone saved — it will be used at the next ring",
@@ -945,7 +948,7 @@ function YoutubeIcon({ className }: { className?: string }) {
 
 type AppTab = "home" | "alarm" | "learn" | "settings";
 
-const ALARM_TONE_OPTIONS: { id: AlarmToneId; arName: string; enName: string; arDesc: string; enDesc: string }[] = [
+const ALARM_TONE_OPTIONS: { id: Exclude<AlarmToneId, "custom">; arName: string; enName: string; arDesc: string; enDesc: string }[] = [
   { id: "default", arName: "الافتراضي", enName: "Default", arDesc: "جرس هادئ لطيف", enDesc: "Gentle soft bell" },
   { id: "bells", arName: "أجراس الفجر", enName: "Fajr bells", arDesc: "أجراس عالية متتابعة", enDesc: "Bright ringing bells" },
   { id: "classic", arName: "منبه كلاسيكي", enName: "Classic alarm", arDesc: "نبضات منتظمة قوية", enDesc: "Steady strong beeps" },
@@ -976,6 +979,10 @@ export default function Page() {
   const [activeTab, setActiveTab] = useState<AppTab>("home");
   const [alarmTone, setAlarmTone] = useState<AlarmToneId>("default");
   const [tonePreviewing, setTonePreviewing] = useState<AlarmToneId | null>(null);
+  // نغمة المستخدم من هاتفه: null = لم يختر بعد
+  const [customToneName, setCustomToneName] = useState<string | null>(null);
+  const [customToneBusy, setCustomToneBusy] = useState(false);
+  const [customToneError, setCustomToneError] = useState<ToneError | null>(null);
   const tonePreviewTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const closeReader = useCallback(() => setReader(null), []);
   const [permChecking, setPermChecking] = useState(false);
@@ -1472,6 +1479,25 @@ export default function Page() {
     siren().setTone(alarmTone);
   }, [alarmTone, hydrated, siren]);
 
+  // نسخة المتصفح: استرجع نغمة المستخدم المحفوظة
+  useEffect(() => {
+    if (checkNativeApp()) return;
+    void loadWebTone().then((tone) => {
+      if (tone) {
+        siren().setCustomSource(tone.blob);
+        setCustomToneName(tone.name);
+      } else {
+        setAlarmTone((current) => (current === "custom" ? "default" : current));
+      }
+    });
+  }, [siren]);
+
+  // داخل APK: النغمة تُحفظ في المحرك الأصلي فور اختيارها، ولو لم يُضبط المنبه بعد
+  useEffect(() => {
+    if (!isNativeApp || !nativeHydrated) return;
+    void AlarmPower.setTone({ tone: alarmTone }).catch((e) => console.warn("[Native] setTone failed:", e));
+  }, [isNativeApp, nativeHydrated, alarmTone]);
+
   useEffect(() => {
     const tick = () => setCurrentTime(new Date());
     const first = setTimeout(tick, 0);
@@ -1810,6 +1836,7 @@ export default function Page() {
         setSelectedDays(st.days.split(",").map(Number).filter((d) => d >= 0 && d <= 6));
         setDurationDays(st.durationDays === -1 ? "forever" : st.durationDays);
         if (isAlarmToneId(st.tone)) setAlarmTone(st.tone);
+        setCustomToneName(st.hasCustomTone ? st.customToneName || "" : null);
         setAlarmStartDate(st.startMillis > 0 ? new Date(st.startMillis).toISOString() : null);
         setIsAlarmActive(st.armed);
         setNativeHydrated(true);
@@ -2547,8 +2574,29 @@ export default function Page() {
   };
 
   /** معاينة نغمة مختارة: تُسمَع كمرحلة «لطيفة» ثم تتوقف وحدها بعد ثوانٍ */
+  const stopTonePreview = () => {
+    if (tonePreviewTimerRef.current) clearTimeout(tonePreviewTimerRef.current);
+    if (!soundLevel) sirenRef.current?.stop();
+    if (isNativeApp) void AlarmPower.stopTonePreview().catch(() => {});
+    setTonePreviewing(null);
+  };
+
   const previewTone = (id: AlarmToneId) => {
     if (soundLevel) return; // المنبه يرنّ فعلاً — لا نقاطع رنينه بمعاينة
+    stopTonePreview();
+    if (id === "custom" && isNativeApp) {
+      // الملف محفوظ لدى المحرك الأصلي، فيعاينه بنفس مشغّل المنبه
+      setTonePreviewing(id);
+      void AlarmPower.previewCustomTone()
+        .then(({ durationMs }) => {
+          tonePreviewTimerRef.current = setTimeout(() => setTonePreviewing(null), durationMs);
+        })
+        .catch(() => {
+          setTonePreviewing(null);
+          setCustomToneError("NOT_PLAYABLE");
+        });
+      return;
+    }
     siren().prime();
     siren().setTone(id);
     setAlarmTone(id);
@@ -2558,7 +2606,62 @@ export default function Page() {
     tonePreviewTimerRef.current = setTimeout(() => {
       sirenRef.current?.stop();
       setTonePreviewing(null);
-    }, 2800);
+    }, id === "custom" ? 10_000 : 2800);
+  };
+
+  /** حفظ نغمة جديدة. عند الفشل أو الإلغاء تبقى النغمة السابقة كما هي. */
+  const saveCustomTone = async (save: () => Promise<string | null>) => {
+    stopTonePreview();
+    setCustomToneBusy(true);
+    setCustomToneError(null);
+    try {
+      const name = await save();
+      if (name === null) return;
+      setCustomToneName(name);
+      setAlarmTone("custom");
+    } catch (e) {
+      console.warn("custom tone failed:", e);
+      setCustomToneError(toneError(e));
+    } finally {
+      setCustomToneBusy(false);
+    }
+  };
+
+  const removeCustomTone = async () => {
+    stopTonePreview();
+    setCustomToneError(null);
+    try {
+      if (isNativeApp) await AlarmPower.removeCustomTone();
+      else {
+        await removeWebTone();
+        siren().setCustomSource(null);
+      }
+      setCustomToneName(null);
+      if (alarmTone === "custom") setAlarmTone("default");
+    } catch (e) {
+      setCustomToneError(toneError(e));
+    }
+  };
+
+  const customToneProps = {
+    language,
+    dark: theme === "dark",
+    native: isNativeApp,
+    name: customToneName,
+    selected: alarmTone === "custom" && customToneName !== null,
+    busy: customToneBusy,
+    playing: tonePreviewing === "custom",
+    error: customToneError,
+    onPickNative: (source: ToneSource) => void saveCustomTone(() => pickNativeTone(source)),
+    onPickFile: (file: File) =>
+      void saveCustomTone(async () => {
+        const tone = await saveWebTone(file);
+        siren().setCustomSource(tone.blob);
+        return tone.name;
+      }),
+    onSelect: () => setAlarmTone("custom"),
+    onPreview: () => (tonePreviewing === "custom" ? stopTonePreview() : previewTone("custom")),
+    onRemove: () => void removeCustomTone(),
   };
 
   /** إغلاق رسالة ما الجديد وتثبيت النسخة المرئية */
@@ -2673,13 +2776,16 @@ export default function Page() {
   const textFaint2 = isDark ? "text-white/30" : "text-zinc-400";
 
   return (
-    <div className={`min-h-screen relative overflow-hidden transition-colors duration-300 ${bgMain} ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
+    <div className={`app-shell min-h-screen relative overflow-x-clip transition-colors duration-300 ${bgMain} ${isRTL ? "rtl" : "ltr"}`} dir={isRTL ? "rtl" : "ltr"}>
       {/* Background Effects */}
       <div className="fixed inset-0 pointer-events-none">
         <div className={`absolute top-0 ${isRTL ? "right-0 translate-x-1/2" : "left-0 -translate-x-1/2"} w-[800px] h-[800px] ${isDark ? "bg-emerald-900/20" : "bg-emerald-200/30"} rounded-full blur-[120px] -translate-y-1/2`} />
         <div className={`absolute bottom-0 ${isRTL ? "left-0 -translate-x-1/2" : "right-0 translate-x-1/2"} w-[600px] h-[600px] ${isDark ? "bg-teal-900/15" : "bg-teal-200/20"} rounded-full blur-[100px] translate-y-1/2`} />
         <div className="absolute top-1/2 left-1/2 w-[1000px] h-[1000px] bg-gradient-to-r from-emerald-950/10 to-teal-950/10 rounded-full blur-[150px] -translate-x-1/2 -translate-y-1/2" />
       </div>
+
+      {/* خلفية شريط الحالة: المحتوى لا يظهر خلف ساعة الهاتف عند التمرير */}
+      <div aria-hidden className={`status-bar-shade ${isDark ? "bg-[#060e0d]" : "bg-[#f8faf9]"}`} />
 
       {/* Install Banner */}
       {showInstallBanner && !isInstalled && (
@@ -2816,20 +2922,20 @@ export default function Page() {
       )}
 
       {/* Header */}
-      <header className={`relative z-50 border-b ${borderColor} ${isDark ? "bg-black/20" : "bg-white/70"} backdrop-blur-xl sticky top-0`}>
+      <header className={`relative z-50 border-b ${borderColor} ${isDark ? "bg-black/20" : "bg-white/70"} backdrop-blur-xl sticky top-[env(safe-area-inset-top)]`}>
         <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 sm:py-4 flex items-center justify-between gap-2">
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
-              <Moon className="w-6 h-6 text-white" />
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
+            <div className="w-9 h-9 sm:w-10 sm:h-10 shrink-0 rounded-xl bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center shadow-lg shadow-emerald-500/20">
+              <Moon className="w-5 h-5 sm:w-6 sm:h-6 text-white" />
             </div>
-            <div>
-              <p className="text-base sm:text-xl font-black tracking-tight whitespace-nowrap">{t.appName}</p>
+            <div className="min-w-0">
+              <p className="text-[13px] min-[380px]:text-base sm:text-xl font-black tracking-tight truncate">{t.appName}</p>
               <p className={`hidden sm:block text-[11px] ${textFaint} -mt-1 tracking-widest`}>{t.appSub.toUpperCase()}</p>
             </div>
             {isInstalled && <span className="hidden md:inline-flex ml-2 px-2.5 py-1 rounded-full bg-emerald-500/20 border border-emerald-500/30 text-emerald-600 text-[10px] font-bold">{t.installedShort}</span>}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             {/* Language Toggle */}
             <button
               onClick={() => setLanguage(language === "ar" ? "en" : "ar")}
@@ -2869,8 +2975,8 @@ export default function Page() {
             )}
           </div>
         </div>
-        <nav aria-label={language === "ar" ? "صفحات التطبيق" : "App pages"} className={`border-t ${borderColor}`}>
-          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex gap-1.5 overflow-x-auto">
+        <nav aria-label={language === "ar" ? "صفحات التطبيق" : "App pages"} className={`hidden sm:block border-t ${borderColor}`}>
+          <div className="max-w-7xl mx-auto px-4 sm:px-6 py-2 flex justify-center gap-1.5">
             {appTabs.map((tab) => (
               <button
                 key={tab.id}
@@ -2889,9 +2995,9 @@ export default function Page() {
 
       {activeTab === "home" && (<>
       {/* Hero Section */}
-      <section className="relative z-10 max-w-7xl mx-auto px-6 pt-12 pb-20 lg:pt-20 lg:pb-32">
-        <div className="grid lg:grid-cols-2 gap-12 lg:gap-8 items-center">
-          <div className={`order-1 ${isRTL ? "text-right" : "text-left"}`}>
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-20 lg:pt-20 lg:pb-32">
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-12 lg:gap-8 items-center">
+          <div className="order-1 min-w-0 text-center lg:text-start">
             <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full ${isDark ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300" : "bg-emerald-50 border-emerald-200 text-emerald-700"} border text-xs font-medium mb-6`}>
               <Sparkles className="w-3.5 h-3.5" />
               {isInstalled ? t.taglineInstalled : t.taglineReady}
@@ -2904,9 +3010,9 @@ export default function Page() {
               <span className="bg-gradient-to-l from-emerald-500 via-teal-500 to-emerald-600 bg-clip-text text-transparent">{t.heroTitle2}</span>
             </h1>
 
-            <p className={`text-[17px] leading-relaxed ${textMuted} mb-8 max-w-[520px]`}>{t.heroDesc}</p>
+            <p className={`text-[17px] leading-relaxed ${textMuted} mb-8 mx-auto lg:mx-0 max-w-[520px]`}>{t.heroDesc}</p>
 
-            <div className="flex flex-wrap gap-2.5 mb-10">
+            <div className="flex flex-wrap justify-center lg:justify-start gap-2.5 mb-10">
               {[
                 { icon: <HardDrive className="w-3.5 h-3.5" />, text: t.feature1 },
                 { icon: <WifiOff className="w-3.5 h-3.5" />, text: t.feature2 },
@@ -2919,7 +3025,7 @@ export default function Page() {
               ))}
             </div>
 
-            <div className="flex flex-col sm:flex-row sm:flex-wrap gap-3 whitespace-nowrap">
+            <div className="flex flex-col sm:flex-row sm:flex-wrap sm:justify-center lg:justify-start gap-3 whitespace-nowrap">
               <button
                 onClick={() => { if (isInstalled) setShowDownloadModal(true); else void handleDownloadAPK(); }}
                 className="group relative flex items-center justify-center gap-2 px-8 py-4 rounded-full bg-gradient-to-br from-emerald-400 to-teal-600 text-black font-bold text-[15px] shadow-[0_0_30px_rgba(16,185,129,0.3)] hover:shadow-[0_0_40px_rgba(16,185,129,0.5)] transition-all hover:scale-[1.02] active:scale-[0.98]"
@@ -2948,7 +3054,7 @@ export default function Page() {
               </button>
             </div>
 
-            <figure className={`mt-10 max-w-[520px] rounded-3xl border p-5 ${isDark ? "border-emerald-500/20 bg-emerald-500/[0.05]" : "border-emerald-200 bg-emerald-50/70"}`}>
+            <figure className={`mt-10 mx-auto lg:mx-0 max-w-[520px] rounded-3xl border p-5 ${isDark ? "border-emerald-500/20 bg-emerald-500/[0.05]" : "border-emerald-200 bg-emerald-50/70"}`}>
               <blockquote className="quran text-xl leading-[2.3]" dir="rtl" lang="ar">
                 ﴿{VERSES.dawnRecitation.ar}﴾
               </blockquote>
@@ -3066,8 +3172,8 @@ export default function Page() {
       </>)}
 
       {activeTab === "learn" && (<>
-      <section className="relative z-10 max-w-7xl mx-auto px-6 pt-12 pb-4">
-        <div className={isRTL ? "text-right" : "text-left"}>
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pt-12 pb-4">
+        <div className="text-center">
           <div className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-full ${isDark ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-300" : "bg-emerald-50 border-emerald-200 text-emerald-700"} border text-xs font-medium mb-4`}>
             <GraduationCap className="w-3.5 h-3.5" />
             {t.learnTitle}
@@ -3077,8 +3183,8 @@ export default function Page() {
         </div>
       </section>
       {/* مكتبة: المصحف والأربعون والأذكار */}
-      <section id="library" className="relative z-10 max-w-7xl mx-auto px-6 pb-16">
-        <div className="grid gap-4 sm:grid-cols-3">
+      <section id="library" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pb-16">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
           {[
             {
               key: "quran",
@@ -3117,7 +3223,7 @@ export default function Page() {
       </section>
 
             {/* بطاقة قناة يوتيوب في خانة تعلم العلوم الشرعية */}
-      <section className="relative z-10 max-w-7xl mx-auto px-6 pb-16">
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 pb-16">
         <a
           href={YOUTUBE_CHANNEL_URL}
           target="_blank"
@@ -3144,8 +3250,8 @@ export default function Page() {
       {activeTab === "home" && (<>
       {/* How it works */}
       <section className={`relative z-10 border-y ${borderColor} ${bgSecondary} backdrop-blur`}>
-        <div className="max-w-7xl mx-auto px-6 py-16">
-          <div className="grid md:grid-cols-3 gap-6">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6">
             {[
               {
                 step: "01",
@@ -3190,14 +3296,14 @@ export default function Page() {
 
       {activeTab === "alarm" && (<>
       {/* Interactive Demo Section */}
-      <section id="demo" className="relative z-10 max-w-7xl mx-auto px-6 py-20">
+      <section id="demo" className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-20">
         <div className="text-center max-w-2xl mx-auto mb-12">
           <h2 className="text-3xl md:text-4xl font-black tracking-tight mb-4">{t.demoTitle}</h2>
           <p className={textMuted}>{t.demoDesc}</p>
         </div>
 
-        <div className="grid lg:grid-cols-2 gap-8 items-start max-w-6xl mx-auto">
-          <div className={`${glassClass} rounded-[2rem] p-8 border ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-8 items-start max-w-6xl mx-auto">
+          <div className={`${glassClass} rounded-[2rem] p-5 sm:p-8 border ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
             <div className="flex items-center justify-between mb-8">
               <h3 className="font-bold text-lg flex items-center gap-2">
                 <Settings className="w-5 h-5 text-emerald-500" />
@@ -3253,7 +3359,7 @@ export default function Page() {
                 <label className="text-sm font-bold mb-3 flex items-center gap-2">
                   <span className="text-base">📅</span>
                   {t.alarmDaysTitle}
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full ${isDark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-100 text-emerald-700"} ml-auto`}>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full ${isDark ? "bg-emerald-500/20 text-emerald-300" : "bg-emerald-100 text-emerald-700"} ms-auto`}>
                     {selectedDays.length === 7 ? t.everyday : `${selectedDays.length} ${selectedDays.length===1? t.daysLabel : t.daysLabelPlural}`}
                   </span>
                 </label>
@@ -3299,7 +3405,7 @@ export default function Page() {
                 <label className="text-sm font-bold mb-3 flex items-center gap-2">
                   <span className="text-base">⏳</span>
                   {t.durationTitle}
-                  <span className={`text-[10px] px-2 py-0.5 rounded-full ${isDark ? "bg-amber-500/20 text-amber-300" : "bg-amber-100 text-amber-700"} ml-auto`}>
+                  <span className={`text-[10px] px-2 py-0.5 rounded-full ${isDark ? "bg-amber-500/20 text-amber-300" : "bg-amber-100 text-amber-700"} ms-auto`}>
                     {durationDays === 'forever' ? t.forever : `${durationDays} ${typeof durationDays==='number' && durationDays===1 ? t.daysLabel : t.daysLabelPlural}`}
                   </span>
                 </label>
@@ -3394,12 +3500,14 @@ export default function Page() {
                     {ALARM_TONE_OPTIONS.map((opt) => (
                       <option key={opt.id} value={opt.id}>{language === "ar" ? opt.arName : opt.enName} — {language === "ar" ? opt.arDesc : opt.enDesc}</option>
                     ))}
+                    {customToneName !== null && <option value="custom">🎵 {customToneName || (language === "ar" ? "نغمتي من الهاتف" : "My own tone")}</option>}
                   </select>
                   <button type="button" onClick={() => previewTone(alarmTone)} className="h-12 shrink-0 rounded-xl bg-white text-black px-4 font-bold text-xs flex items-center gap-1.5 hover:bg-white/90 transition">
                     <Play className="w-4 h-4" />
                     {tonePreviewing === alarmTone ? t.tonePlaying : t.tonePreview}
                   </button>
                 </div>
+                <div className="mt-3"><CustomTonePicker {...customToneProps} /></div>
                 <p className={`text-[10px] ${textFaint} mt-2`}>{t.toneSaved}</p>
               </div>
 
@@ -3670,12 +3778,12 @@ export default function Page() {
       {activeTab === "home" && (<>
       {/* Verification Explanation */}
       <section className={`relative z-10 border-y ${borderColor} ${bgSecondary}`}>
-        <div className="max-w-7xl mx-auto px-6 py-16">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 py-16">
           <div className="max-w-3xl mx-auto text-center mb-12">
             <h2 className="text-3xl font-black mb-4">{t.neverStops}</h2>
             <p className={textMuted}>{t.neverStopsDesc}</p>
           </div>
-          <div className="grid md:grid-cols-3 gap-6 max-w-5xl mx-auto">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 max-w-5xl mx-auto">
             {[
               {
                 icon: <Droplets className="w-8 h-8" />,
@@ -3722,11 +3830,11 @@ export default function Page() {
       </>)}
 
       {activeTab === "settings" && (<>
-      <section className="relative z-10 max-w-7xl mx-auto px-6 py-12" aria-labelledby="settings-title">
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-12" aria-labelledby="settings-title">
         <div className="max-w-5xl mx-auto">
-          <h2 id="settings-title" className="text-3xl font-black tracking-tight mb-2">{t.navSettings}</h2>
-          <p className={`${textMuted} mb-8`}>{language === "ar" ? "اضبط لغة التطبيق ومظهره ونغمة المنبه — تُحفظ تلقائياً على هذا الجهاز" : "Set the app language, theme and alarm tone — saved automatically on this device"}</p>
-          <div className="grid lg:grid-cols-2 gap-6 items-start">
+          <h2 id="settings-title" className="text-center text-3xl font-black tracking-tight mb-2">{t.navSettings}</h2>
+          <p className={`${textMuted} mb-8 text-center`}>{language === "ar" ? "اضبط لغة التطبيق ومظهره ونغمة المنبه — تُحفظ تلقائياً على هذا الجهاز" : "Set the app language, theme and alarm tone — saved automatically on this device"}</p>
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6 items-start">
             <div className={`${glassClass} rounded-[2rem] p-6 border ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
               <h3 className="font-bold text-base flex items-center gap-2 mb-5"><Settings className="w-5 h-5 text-emerald-500" />{language === "ar" ? "عام" : "General"}</h3>
               <p className="text-sm font-bold mb-2">{t.language}</p>
@@ -3748,6 +3856,7 @@ export default function Page() {
             <div className={`${glassClass} rounded-[2rem] p-6 border ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
               <h3 className="font-bold text-base flex items-center gap-2 mb-2"><Music className="w-5 h-5 text-emerald-500" />{t.toneTitle}</h3>
               <p className={`text-[11px] leading-relaxed ${textFaint} mb-4`}>{t.toneDesc}</p>
+              <div className="mb-2"><CustomTonePicker {...customToneProps} /></div>
               <div className="space-y-2">
                 {ALARM_TONE_OPTIONS.map((opt) => {
                   const selected = alarmTone === opt.id;
@@ -3775,7 +3884,7 @@ export default function Page() {
             <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
               <h3 className="font-bold text-base flex items-center gap-2 mb-2"><RefreshCw className="w-5 h-5 text-emerald-500" />{t.updateSectionTitle}</h3>
               <p className={`text-[11px] leading-relaxed ${textFaint} mb-4`}>{t.updateSectionDesc}</p>
-              <div className="grid sm:grid-cols-2 gap-2 mb-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 mb-4">
                 <div className={`rounded-xl p-3 border ${isDark ? "bg-black/30 border-white/10" : "bg-zinc-50 border-zinc-200"}`}>
                   <p className={`text-[10px] font-bold ${textFaint}`}>{t.currentVersionLabel}</p>
                   <p className="font-mono font-black text-base mt-0.5">v{appVersion}</p>
@@ -3849,13 +3958,13 @@ export default function Page() {
       </section>
 
       {/* Download Section */}
-      <section className="relative z-10 max-w-7xl mx-auto px-6 py-20">
-        <div className={`relative rounded-[2.5rem] overflow-hidden border ${isDark ? "border-white/10 bg-gradient-to-br from-emerald-950/40 via-teal-950/30 to-[#0a1210]" : "border-zinc-900/5 bg-gradient-to-br from-emerald-50 via-teal-50 to-white"} p-8 md:p-12`}>
+      <section className="relative z-10 max-w-7xl mx-auto px-4 sm:px-6 py-20">
+        <div className={`relative rounded-[2.5rem] overflow-hidden border ${isDark ? "border-white/10 bg-gradient-to-br from-emerald-950/40 via-teal-950/30 to-[#0a1210]" : "border-zinc-900/5 bg-gradient-to-br from-emerald-50 via-teal-50 to-white"} p-5 sm:p-8 md:p-12`}>
           <div className="absolute inset-0 opacity-20">
             <div className="absolute inset-0" style={{ backgroundImage: `radial-gradient(circle at 1px 1px, ${isDark ? "rgba(255,255,255,0.15)" : "rgba(0,0,0,0.08)"} 1px, transparent 0)`, backgroundSize: "40px 40px" }} />
           </div>
-          <div className="relative grid lg:grid-cols-2 gap-10 items-center">
-            <div className={isRTL ? "text-right" : "text-left"}>
+          <div className="relative grid grid-cols-1 lg:grid-cols-2 gap-10 items-center">
+            <div className="min-w-0 text-center lg:text-start">
               <div className={`inline-flex items-center gap-2 px-3 py-1 rounded-full ${isDark ? "bg-white/10 border-white/10" : "bg-zinc-900/5 border-zinc-900/10"} border text-xs mb-6`}>
                 <Smartphone className="w-3.5 h-3.5" />
                 {isInstalled ? `${t.installedShort}` : language === "ar" ? "جاهز للتثبيت كتطبيق أصلي" : "Ready to install as native app"}
@@ -3865,14 +3974,14 @@ export default function Page() {
                 <br />
                 <span className={isDark ? "text-white/60" : "text-zinc-500"}>{isInstalled ? t.downloadSectionInstalledSub : t.downloadSectionSub}</span>
               </h2>
-              <p className={`${textMuted} leading-relaxed mb-8 max-w-[480px]`}>{isInstalled ? `${t.downloadSectionInstalledDesc} ${t.duaSentence}` : t.downloadSectionDesc}</p>
+              <p className={`${textMuted} leading-relaxed mb-8 mx-auto lg:mx-0 max-w-[480px]`}>{isInstalled ? `${t.downloadSectionInstalledDesc} ${t.duaSentence}` : t.downloadSectionDesc}</p>
 
-              <div className="flex flex-col sm:flex-row gap-3">
+              <div className="flex flex-col sm:flex-row sm:justify-center lg:justify-start gap-3">
                 {isInstalled ? (
-                  <div className="flex items-center gap-3 px-6 py-4 rounded-full bg-emerald-500 text-black font-bold shadow-xl">
+                  <div className="flex items-center justify-center gap-3 px-6 py-4 rounded-full bg-emerald-500 text-black font-bold shadow-xl">
                     <Check className="w-5 h-5" />
                     {t.installedBtn}
-                    <span className="text-xs px-2 py-0.5 rounded-full bg-black/10 ml-2">{alarmTime}</span>
+                    <span className="text-xs px-2 py-0.5 rounded-full bg-black/10">{alarmTime}</span>
                   </div>
                 ) : (
                   <div className="flex flex-col sm:flex-row gap-2">
@@ -3961,7 +4070,7 @@ export default function Page() {
 
       {/* Footer */}
       <footer className={`relative z-10 border-t ${borderColor} pt-10 pb-24 sm:pb-10`}>
-        <div className="max-w-7xl mx-auto px-6 flex flex-col md:flex-row items-center justify-between gap-4">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex flex-col md:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-emerald-400 to-teal-600 flex items-center justify-center">
               <Moon className="w-5 h-5 text-white" />

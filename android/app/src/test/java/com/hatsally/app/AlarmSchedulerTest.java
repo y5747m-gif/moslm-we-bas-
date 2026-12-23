@@ -190,4 +190,13 @@ public class AlarmSchedulerTest {
         assertEquals(7, AlarmStore.parseDays(null).length);
         assertEquals(2, AlarmStore.parseDays("1,9,3").length); // 9 يوم غير صالح
     }
+
+    @Test
+    public void normalizeToneKeepsUserToneAndRejectsUnknown() {
+        assertEquals("custom", AlarmStore.normalizeTone("custom"));
+        assertEquals("custom", AlarmStore.normalizeTone(" Custom "));
+        assertEquals("bells", AlarmStore.normalizeTone("bells"));
+        assertEquals("default", AlarmStore.normalizeTone("content://evil"));
+        assertEquals("default", AlarmStore.normalizeTone(null));
+    }
 }

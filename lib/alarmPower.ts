@@ -35,8 +35,11 @@ export interface NativeAlarmState {
   lang: string;
   /** -1 = للأبد */
   durationDays: number;
-  /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent */
+  /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent | custom */
   tone: string;
+  /** اسم نغمة المستخدم المحفوظة داخل التطبيق (فارغ إن لم توجد) */
+  customToneName?: string;
+  hasCustomTone?: boolean;
   startMillis: number;
   /** آخر يوم بدأ فيه الرنين فعلياً "yyyy-MM-dd" */
   lastFiredKey: string;
@@ -82,7 +85,7 @@ export interface SetAlarmOptions {
   graceMinutes?: number;
   /** true = لا تمسح علامة «رنّ اليوم» (لإعادة المزامنة بدون رنين مزدوج) */
   keepLastFired?: boolean;
-  /** نغمة المنبه: default | bells | classic | warm | urgent (تُطبَّق على أصوات جهاز أندرويد) */
+  /** نغمة المنبه: default | bells | classic | warm | urgent | custom (تُطبَّق على أصوات جهاز أندرويد) */
   tone?: string;
 }
 
@@ -96,6 +99,13 @@ export interface AlarmPowerPlugin {
   startRinging(): Promise<NativeAlarmState>;
   stopRinging(): Promise<NativeAlarmState>;
   snooze(options: { seconds: number }): Promise<NativeAlarmState>;
+  /** حفظ النغمة وحدها بدون إعادة تسليح المنبه */
+  setTone(options: { tone: string }): Promise<NativeAlarmState>;
+  /** يفتح منتقي الملفات أو نغمات النظام، وينسخ النغمة المختارة داخل التطبيق */
+  pickCustomTone(options: { source: "file" | "system" }): Promise<{ cancelled: boolean; customToneName?: string }>;
+  removeCustomTone(): Promise<NativeAlarmState>;
+  previewCustomTone(): Promise<{ durationMs: number }>;
+  stopTonePreview(): Promise<void>;
   /** تنزيل نسخة APK أحدث عبر DownloadManager النظام (يظهر في شريط الإشعارات) */
   downloadUpdateApk(options: { url: string }): Promise<{ downloadId: number }>;
   /** فتح مثبّت النظام لملف التحديث المنزّل (تثبيت فوق النسخة الحالية) */

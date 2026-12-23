@@ -18,6 +18,7 @@ import android.os.VibratorManager;
 import android.speech.tts.TextToSpeech;
 import android.util.Log;
 
+import java.io.FileInputStream;
 import java.util.Locale;
 
 /**
@@ -51,6 +52,10 @@ public final class AlarmRinger {
 
     private MediaPlayer player;
     private Ringtone fallbackTone;
+    /** true = الصوت الحالي هو ملف المستخدم */
+    private boolean playingCustom = false;
+    /** تعطّل ملف المستخدم في هذا الرنين: نكمل بصوت المنبه الافتراضي ولا نعيد المحاولة */
+    private boolean customFailed = false;
     private TextToSpeech tts;
     private volatile boolean ttsReady = false;
     private PowerManager.WakeLock screenLock;
@@ -113,6 +118,7 @@ public final class AlarmRinger {
             return true;
         }
         Log.i(TAG, "start ringing for " + (cfg.name == null ? "" : cfg.name));
+        customFailed = false;
         maxVolume();
         bypassDnd();
         // الصوت هو معيار نجاح الرنين. فشل TTS أو الاهتزاز لا يمنع الصوت،
@@ -190,6 +196,10 @@ public final class AlarmRinger {
     // ------------------------------------------------------------------
 
     private boolean startSound() {
+        // نغمة المستخدم من هاتفه أولاً. أي عطل فيها لا يُسكت المنبه: نكمل بصوت الجهاز.
+        playingCustom = false;
+        if (startCustomSound()) return true;
+
         // النغمة المختارة من الإعدادات تُطبَّق على أصوات الجهاز الأصلية:
         // bells = نغمة رنين الهاتف، warm = تنبيه هادئ، urgent = منبه الجهاز بسرعة أعلى،
         // classic/default = صوت منبه الجهاز الافتراضي.
@@ -268,8 +278,48 @@ public final class AlarmRinger {
         return true;
     }
 
+    /** تشغيل ملف المستخدم المحفوظ داخل التطبيق. false = غير مختار أو لا يعمل. */
+    private boolean startCustomSound() {
+        if (customFailed || !"custom".equals(AlarmStore.effectiveTone(ctx, cfg.tone))) return false;
+        MediaPlayer mp = new MediaPlayer();
+        try (FileInputStream in = new FileInputStream(AlarmStore.customToneFile(ctx))) {
+            mp.setDataSource(in.getFD());
+            mp.setAudioAttributes(
+                new AudioAttributes.Builder()
+                    .setUsage(AudioAttributes.USAGE_ALARM)
+                    .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                    .build()
+            );
+            mp.setLooping(true);
+            mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
+            mp.setOnErrorListener(
+                (broken, what, extra) -> {
+                    customFailed = true;
+                    handler.postDelayed(this::restartSound, 500L);
+                    return true;
+                }
+            );
+            mp.prepare();
+            mp.start();
+            player = mp;
+            playingCustom = true;
+            Log.i(TAG, "alarm sound started with the user's own tone");
+            return true;
+        } catch (Throwable t) {
+            Log.w(TAG, "custom tone failed (" + t.getMessage() + ") - using device alarm sound");
+            customFailed = true;
+            try {
+                mp.release();
+            } catch (Throwable ignored) {
+                // لا شيء
+            }
+            return false;
+        }
+    }
+
     private synchronized void restartSound() {
         if (!running) return;
+        if (playingCustom) customFailed = true; // توقف ملف المستخدم أثناء الرنين
         if (player != null) {
             try {
                 player.release();

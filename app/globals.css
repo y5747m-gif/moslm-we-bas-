@@ -71,6 +71,21 @@ body {
   transition: background-color 0.3s ease, color 0.3s ease;
 }
 
+/*
+ * حواف الشاشة (شريط الحالة والنوتش): نأخذ الهامش الجانبي الأكبر للجهتين
+ * حتى تبقى الصفحات في المنتصف والهاتف بالعرض.
+ */
+.app-shell {
+  padding-top: env(safe-area-inset-top);
+  padding-inline: max(env(safe-area-inset-left), env(safe-area-inset-right));
+}
+.status-bar-shade {
+  position: fixed;
+  inset: 0 0 auto;
+  z-index: 70;
+  height: env(safe-area-inset-top);
+}
+
 /* Custom scrollbar */
 ::-webkit-scrollbar {
   width: 8px;

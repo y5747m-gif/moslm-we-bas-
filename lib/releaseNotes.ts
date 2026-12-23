@@ -11,7 +11,7 @@
  * التطبيق ليعرف إن وُجد تحديث أحدث من نسخته.
  */
 
-export const APP_VERSION = "5.6.0";
+export const APP_VERSION = "5.7.0";
 
 export interface ReleaseNote {
   version: string;
@@ -20,6 +20,19 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: "5.7.0",
+    ar: [
+      "اختر نغمة المنبه من هاتفك: أي ملف صوتي أو أي نغمة من نغمات الهاتف، وترنّ حتى والتطبيق مغلق",
+      "ضبط كل الصفحات في منتصف الشاشة: لم تعد صفحة المنبه مقصوصة من الجهة اليسرى",
+      "الشريط العلوي لا يخرج عن الشاشة ولا يختفي خلف ساعة الهاتف",
+    ],
+    en: [
+      "Use your own alarm tone: any audio file or ringtone on your phone, and it rings even when the app is closed",
+      "All pages are now centered on the screen: the Alarm page is no longer cut off at the side",
+      "The top bar fits the screen and no longer hides behind the phone's status bar",
+    ],
+  },
   {
     version: "5.6.0",
     ar: [
