@@ -36,6 +36,7 @@ public final class AlarmStore {
     private static final String K_LANG = "lang";
     private static final String K_START = "startMillis";
     private static final String K_DURATION = "durationDays";
+    private static final String K_TONE = "tone";
     private static final String K_LAST_FIRED = "lastFiredKey";
     private static final String K_LAST_MISSED = "lastMissedKey";
     private static final String K_RINGING = "ringing";
@@ -68,6 +69,8 @@ public final class AlarmStore {
         public long startMillis = 0L;
         /** عدد الأيام أو FOREVER */
         public int durationDays = FOREVER;
+        /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent */
+        public String tone = "default";
         /** آخر يوم بدأ فيه الرنين فعلياً "yyyy-MM-dd" */
         public String lastFiredKey = null;
         /** آخر يوم اعتُبر فائتاً بعد انتهاء المهلة، لمنع catch-up متكرر. */
@@ -102,6 +105,7 @@ public final class AlarmStore {
         c.lang = p.getString(K_LANG, "ar");
         c.startMillis = p.getLong(K_START, 0L);
         c.durationDays = p.getInt(K_DURATION, FOREVER);
+        c.tone = normalizeTone(p.getString(K_TONE, "default"));
         c.lastFiredKey = p.getString(K_LAST_FIRED, null);
         c.lastMissedKey = p.getString(K_LAST_MISSED, null);
         c.graceMinutes = DEFAULT_GRACE_MINUTES;
@@ -119,6 +123,7 @@ public final class AlarmStore {
             .putString(K_LANG, c.lang == null ? "ar" : c.lang)
             .putLong(K_START, c.startMillis)
             .putInt(K_DURATION, c.durationDays)
+            .putString(K_TONE, normalizeTone(c.tone))
             .putString(K_LAST_FIRED, c.lastFiredKey)
             .putString(K_LAST_MISSED, c.lastMissedKey)
             .commit();
@@ -270,6 +275,20 @@ public final class AlarmStore {
     // ------------------------------------------------------------------
     // أدوات
     // ------------------------------------------------------------------
+
+    /** تطبيع معرّف النغمة القادم من الواجهة (أي قيمة غريبة ← الافتراضية) */
+    public static String normalizeTone(String tone) {
+        if (tone == null) return "default";
+        switch (tone.trim().toLowerCase(java.util.Locale.US)) {
+            case "bells":
+            case "classic":
+            case "warm":
+            case "urgent":
+                return tone.trim().toLowerCase(java.util.Locale.US);
+            default:
+                return "default";
+        }
+    }
 
     /** مفتاح اليوم المحلي "yyyy-MM-dd" - مطابق لـ getTodayKey في lib/schedule.ts */
     public static String dayKey(long millis) {

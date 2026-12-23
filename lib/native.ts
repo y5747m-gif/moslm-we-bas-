@@ -168,6 +168,8 @@ export interface ScheduleAlarmOptions {
   graceMinutes?: number;
   /** true = احتفظ بعلامة «رنّ اليوم» (إعادة مزامنة بلا رنين مزدوج) */
   keepLastFired?: boolean;
+  /** نغمة المنبه المختارة من الإعدادات */
+  tone?: string;
 }
 
 let engineReady: boolean | null = null;
@@ -207,6 +209,7 @@ export async function scheduleNativeAlarm(opts: ScheduleAlarmOptions): Promise<b
         durationDays: opts.durationDays ?? "forever",
         graceMinutes: opts.graceMinutes,
         keepLastFired: opts.keepLastFired === true,
+        tone: opts.tone || "default",
       });
       console.log(
         "🛡 [Native] armed:",

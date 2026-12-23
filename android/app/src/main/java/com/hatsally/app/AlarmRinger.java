@@ -190,7 +190,17 @@ public final class AlarmRinger {
     // ------------------------------------------------------------------
 
     private boolean startSound() {
-        Uri uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
+        // النغمة المختارة من الإعدادات تُطبَّق على أصوات الجهاز الأصلية:
+        // bells = نغمة رنين الهاتف، warm = تنبيه هادئ، urgent = منبه الجهاز بسرعة أعلى،
+        // classic/default = صوت منبه الجهاز الافتراضي.
+        String tone = AlarmStore.normalizeTone(cfg.tone);
+        Uri uri = null;
+        if ("bells".equals(tone)) {
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
+        } else if ("warm".equals(tone)) {
+            uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
+        }
+        if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM);
         if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE);
         if (uri == null) uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION);
 
@@ -205,6 +215,13 @@ public final class AlarmRinger {
                         .build()
                 );
                 mp.setLooping(true);
+                if ("urgent".equals(tone) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    try {
+                        mp.setPlaybackParams(mp.getPlaybackParams().setSpeed(1.35f).setPitch(1.15f));
+                    } catch (Throwable ignored) {
+                        // سرعة أعلى اختيارية — الصوت نفسه يكفي
+                    }
+                }
                 mp.setWakeMode(ctx, PowerManager.PARTIAL_WAKE_LOCK);
                 // عطل في المشغّل أثناء الرنين؟ أعد تشغيل الصوت
                 mp.setOnErrorListener(
@@ -216,7 +233,7 @@ public final class AlarmRinger {
                 mp.prepare();
                 mp.start();
                 player = mp;
-                Log.i(TAG, "alarm sound started: " + uri);
+                Log.i(TAG, "alarm sound started tone=" + tone + ": " + uri);
                 return true;
             } catch (Throwable t) {
                 Log.w(TAG, "MediaPlayer failed (" + t.getMessage() + ") - fallback ringtone");

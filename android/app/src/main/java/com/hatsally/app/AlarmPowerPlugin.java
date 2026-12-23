@@ -81,6 +81,7 @@ public class AlarmPowerPlugin extends Plugin {
             cfg.lang = (lang != null && lang.toLowerCase(Locale.US).startsWith("en")) ? "en" : "ar";
             cfg.startMillis = readStartMillis(call, cfg.startMillis);
             cfg.durationDays = readDuration(call, cfg.durationDays);
+            cfg.tone = AlarmStore.normalizeTone(readString(call, "tone", cfg.tone));
             cfg.graceMinutes = AlarmConstants.DEFAULT_GRACE_MINUTES;
             // تسليح جديد = يوم جديد (لا نرث علامة رنين قديم)
             Boolean keepFired = call.getBoolean("keepLastFired");
@@ -514,6 +515,7 @@ public class AlarmPowerPlugin extends Plugin {
         ret.put("name", cfg.name);
         ret.put("lang", cfg.lang);
         ret.put("durationDays", cfg.durationDays);
+        ret.put("tone", AlarmStore.normalizeTone(cfg.tone));
         ret.put("startMillis", cfg.startMillis);
         ret.put("lastFiredKey", cfg.lastFiredKey == null ? "" : cfg.lastFiredKey);
         ret.put("lastMissedKey", cfg.lastMissedKey == null ? "" : cfg.lastMissedKey);

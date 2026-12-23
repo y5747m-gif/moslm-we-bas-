@@ -35,6 +35,8 @@ export interface NativeAlarmState {
   lang: string;
   /** -1 = للأبد */
   durationDays: number;
+  /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent */
+  tone: string;
   startMillis: number;
   /** آخر يوم بدأ فيه الرنين فعلياً "yyyy-MM-dd" */
   lastFiredKey: string;
@@ -80,6 +82,8 @@ export interface SetAlarmOptions {
   graceMinutes?: number;
   /** true = لا تمسح علامة «رنّ اليوم» (لإعادة المزامنة بدون رنين مزدوج) */
   keepLastFired?: boolean;
+  /** نغمة المنبه: default | bells | classic | warm | urgent (تُطبَّق على أصوات جهاز أندرويد) */
+  tone?: string;
 }
 
 export interface AlarmPowerPlugin {
