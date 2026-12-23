@@ -12,9 +12,9 @@
 export type SirenLevel = "gentle" | "annoying" | "extreme" | "verify";
 
 /** نغمات المنبه التي يختارها المستخدم من الإعدادات (نفس المعرّفات في تطبيق أندرويد). */
-export type AlarmToneId = "default" | "bells" | "classic" | "warm" | "urgent";
+export type AlarmToneId = "default" | "bells" | "classic" | "warm" | "urgent" | "custom";
 
-export const ALARM_TONE_IDS: AlarmToneId[] = ["default", "bells", "classic", "warm", "urgent"];
+export const ALARM_TONE_IDS: AlarmToneId[] = ["default", "bells", "classic", "warm", "urgent", "custom"];
 
 export function isAlarmToneId(v: unknown): v is AlarmToneId {
   return typeof v === "string" && (ALARM_TONE_IDS as string[]).includes(v);
@@ -122,6 +122,18 @@ export class Siren {
   private tone: AlarmToneId = "default";
   private duckTimer: ReturnType<typeof setTimeout> | null = null;
   private primed = false;
+  private customUrl: string | null = null;
+
+  /** ملف نغمة المستخدم (نسخة المتصفح). null = لا توجد نغمة، فيُستخدم الصوت الافتراضي. */
+  setCustomSource(file: Blob | null): void {
+    const old = this.customUrl;
+    this.customUrl = file ? URL.createObjectURL(file) : null;
+    if (this.tone === "custom" && this.level && this.el) {
+      this.el.src = this.url(this.level);
+      this.ensure();
+    }
+    if (old) URL.revokeObjectURL(old);
+  }
 
   /** اختر نغمة المنبه من الإعدادات. إن كان المنبه يرنّ الآن تُعاد النغمة فوراً. */
   setTone(tone: AlarmToneId): void {
@@ -155,6 +167,8 @@ export class Siren {
   }
 
   private url(level: SirenLevel): string {
+    // نغمة المستخدم تبقى طوال الرنين. التحقق بالتصوير له نغمته الهادئة ليُسمع النداء.
+    if (this.tone === "custom" && this.customUrl && level !== "verify") return this.customUrl;
     const key = `${this.tone}:${level}`;
     let url = this.urls.get(key);
     if (!url) {
@@ -200,7 +214,13 @@ export class Siren {
       }
       return true;
     } catch (error) {
-      return (error as DOMException)?.name !== "NotAllowedError";
+      const name = (error as DOMException)?.name;
+      // ملف المستخدم لا يعمل؟ لا نصمت: نكمل بالصوت الافتراضي
+      if (name === "NotSupportedError" && el.src === this.customUrl && this.level === level) {
+        this.setCustomSource(null);
+        return this.play(level);
+      }
+      return name !== "NotAllowedError";
     }
   }
 

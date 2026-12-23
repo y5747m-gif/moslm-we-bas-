@@ -1,29 +1,46 @@
 package com.hatsally.app;
 
+import android.app.Activity;
 import android.app.AlarmManager;
 import android.app.DownloadManager;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
+import android.content.ActivityNotFoundException;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
 import android.os.Environment;
+import android.media.AudioAttributes;
 import android.media.AudioManager;
+import android.media.MediaPlayer;
+import android.media.Ringtone;
+import android.media.RingtoneManager;
 import android.net.Uri;
 import android.annotation.SuppressLint;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.provider.OpenableColumns;
 import android.provider.Settings;
 import android.util.Log;
 import android.view.WindowManager;
+
+import androidx.activity.result.ActivityResult;
 
 import com.getcapacitor.JSArray;
 import com.getcapacitor.JSObject;
 import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
+import com.getcapacitor.annotation.ActivityCallback;
 import com.getcapacitor.annotation.CapacitorPlugin;
 
+import java.io.File;
+import java.io.FileInputStream;
+import java.io.FileOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -258,6 +275,228 @@ public class AlarmPowerPlugin extends Plugin {
         } catch (Throwable t) {
             call.reject("testRing failed: " + t.getMessage());
         }
+    }
+
+    // ==================================================================
+    // نغمة المستخدم من هاتفه 🎵
+    // ==================================================================
+
+    private static final long MAX_TONE_BYTES = 60L * 1024L * 1024L;
+    private static final long TONE_PREVIEW_MS = 10000L;
+
+    private final Handler previewHandler = new Handler(Looper.getMainLooper());
+    private final Runnable previewTimeout = this::releasePreview;
+    private MediaPlayer previewPlayer;
+
+    /** حفظ النغمة وحدها (بدون إعادة تسليح) حتى يستخدمها الرنين والاختبار القادم */
+    @PluginMethod
+    public void setTone(PluginCall call) {
+        try {
+            AlarmStore.setTone(getContext(), readString(call, "tone", "default"));
+            call.resolve(buildState(getContext()));
+        } catch (Throwable t) {
+            call.reject("setTone failed: " + t.getMessage());
+        }
+    }
+
+    /**
+     * اختيار نغمة من الهاتف. source = "file" (ملفات الصوت) أو "system" (نغمات النظام).
+     * منتقي النظام يمنح التطبيق حق قراءة الملف المختار وحده، فلا نحتاج إذن تخزين.
+     */
+    @PluginMethod
+    public void pickCustomTone(PluginCall call) {
+        boolean system = "system".equals(readString(call, "source", "file"));
+        stopPreview();
+        try {
+            if (system) {
+                Intent i = new Intent(RingtoneManager.ACTION_RINGTONE_PICKER);
+                i.putExtra(RingtoneManager.EXTRA_RINGTONE_TYPE, RingtoneManager.TYPE_ALL);
+                i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_DEFAULT, false);
+                i.putExtra(RingtoneManager.EXTRA_RINGTONE_SHOW_SILENT, false);
+                startActivityForResult(call, i, "customTonePicked");
+                return;
+            }
+            Intent open = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            open.addCategory(Intent.CATEGORY_OPENABLE);
+            open.setType("audio/*");
+            open.putExtra(Intent.EXTRA_MIME_TYPES, new String[] { "audio/*", "application/ogg" });
+            try {
+                startActivityForResult(call, open, "customTonePicked");
+            } catch (ActivityNotFoundException e) {
+                Intent get = new Intent(Intent.ACTION_GET_CONTENT);
+                get.addCategory(Intent.CATEGORY_OPENABLE);
+                get.setType("audio/*");
+                startActivityForResult(call, get, "customTonePicked");
+            }
+        } catch (Throwable t) {
+            Log.e(TAG, "pickCustomTone failed", t);
+            call.reject("no picker available: " + t.getMessage(), "NO_PICKER");
+        }
+    }
+
+    @ActivityCallback
+    private void customTonePicked(PluginCall call, ActivityResult result) {
+        if (call == null) return;
+        Intent data = result.getData();
+        Uri picked = null;
+        if (result.getResultCode() == Activity.RESULT_OK && data != null) {
+            picked = data.getData();
+            if (picked == null) picked = data.getParcelableExtra(RingtoneManager.EXTRA_RINGTONE_PICKED_URI);
+        }
+        if (picked == null) {
+            JSObject ret = new JSObject();
+            ret.put("cancelled", true);
+            call.resolve(ret);
+            return;
+        }
+        final Uri uri = picked;
+        new Thread(() -> importCustomTone(call, uri), "hatsally-tone-import").start();
+    }
+
+    /** ينسخ الملف ويتأكد أن الهاتف يشغّله، ثم يستبدل النغمة القديمة. الفشل يُبقي القديمة. */
+    private void importCustomTone(PluginCall call, Uri uri) {
+        Context ctx = getContext();
+        File target = AlarmStore.customToneFile(ctx);
+        File temp = new File(target.getParentFile(), target.getName() + ".tmp");
+        try {
+            try (InputStream in = ctx.getContentResolver().openInputStream(uri);
+                 FileOutputStream out = new FileOutputStream(temp)) {
+                if (in == null) throw new IOException("cannot open the selected file");
+                byte[] buffer = new byte[64 * 1024];
+                long total = 0L;
+                int n;
+                while ((n = in.read(buffer)) != -1) {
+                    total += n;
+                    if (total > MAX_TONE_BYTES) {
+                        call.reject("file is too large", "TOO_LARGE");
+                        return;
+                    }
+                    out.write(buffer, 0, n);
+                }
+                out.getFD().sync();
+            }
+            if (!isPlayable(temp)) {
+                call.reject("not a playable audio file", "NOT_PLAYABLE");
+                return;
+            }
+            if (!temp.renameTo(target)) throw new IOException("cannot save the tone");
+            AlarmStore.setCustomTone(ctx, toneDisplayName(ctx, uri));
+            JSObject ret = buildState(ctx);
+            ret.put("cancelled", false);
+            call.resolve(ret);
+        } catch (Throwable t) {
+            Log.e(TAG, "importCustomTone failed", t);
+            call.reject("could not read the file: " + t.getMessage(), "READ_FAILED");
+        } finally {
+            if (temp.exists() && !temp.delete()) Log.w(TAG, "temp tone was not deleted");
+        }
+    }
+
+    private static boolean isPlayable(File file) {
+        MediaPlayer mp = new MediaPlayer();
+        try (FileInputStream in = new FileInputStream(file)) {
+            mp.setDataSource(in.getFD());
+            mp.prepare();
+            MediaPlayer.TrackInfo[] tracks = mp.getTrackInfo();
+            // أجهزة قليلة لا تُبلغ عن المسارات؛ يكفي حينها أن الملف جاهز للتشغيل
+            if (tracks == null || tracks.length == 0) return true;
+            for (MediaPlayer.TrackInfo track : tracks) {
+                if (track.getTrackType() == MediaPlayer.TrackInfo.MEDIA_TRACK_TYPE_AUDIO) return true;
+            }
+            return false;
+        } catch (Throwable t) {
+            return false;
+        } finally {
+            mp.release();
+        }
+    }
+
+    private static String toneDisplayName(Context ctx, Uri uri) {
+        String name = null;
+        try (Cursor c = ctx.getContentResolver().query(
+            uri, new String[] { OpenableColumns.DISPLAY_NAME }, null, null, null)) {
+            if (c != null && c.moveToFirst()) name = c.getString(0);
+        } catch (Throwable ignored) {
+            // بعض نغمات النظام لا تعرض هذا العمود
+        }
+        if (name == null || name.trim().isEmpty()) {
+            try {
+                Ringtone r = RingtoneManager.getRingtone(ctx, uri);
+                if (r != null) name = r.getTitle(ctx);
+            } catch (Throwable ignored) {
+                // لا اسم متاح
+            }
+        }
+        if (name == null) return "";
+        return name.trim().replaceFirst("\\.[A-Za-z0-9]{1,5}$", "");
+    }
+
+    @PluginMethod
+    public void removeCustomTone(PluginCall call) {
+        stopPreview();
+        if (AlarmStore.removeCustomTone(getContext())) {
+            call.resolve(buildState(getContext()));
+        } else {
+            call.reject("could not delete the tone");
+        }
+    }
+
+    /** معاينة نغمة المستخدم على قناة المنبه نفسها، وتتوقف وحدها بعد ثوانٍ. */
+    @PluginMethod
+    public void previewCustomTone(PluginCall call) {
+        Context ctx = getContext();
+        previewHandler.post(() -> {
+            releasePreview();
+            if (AlarmStore.isRinging(ctx) || !AlarmStore.hasCustomTone(ctx)) {
+                call.reject("nothing to preview");
+                return;
+            }
+            MediaPlayer mp = new MediaPlayer();
+            try (FileInputStream in = new FileInputStream(AlarmStore.customToneFile(ctx))) {
+                mp.setDataSource(in.getFD());
+                mp.setAudioAttributes(
+                    new AudioAttributes.Builder()
+                        .setUsage(AudioAttributes.USAGE_ALARM)
+                        .setContentType(AudioAttributes.CONTENT_TYPE_MUSIC)
+                        .build()
+                );
+                mp.setLooping(true);
+                mp.prepare();
+                mp.start();
+                previewPlayer = mp;
+                previewHandler.postDelayed(previewTimeout, TONE_PREVIEW_MS);
+                JSObject ret = new JSObject();
+                ret.put("durationMs", TONE_PREVIEW_MS);
+                call.resolve(ret);
+            } catch (Throwable t) {
+                mp.release();
+                call.reject("preview failed: " + t.getMessage());
+            }
+        });
+    }
+
+    @PluginMethod
+    public void stopTonePreview(PluginCall call) {
+        stopPreview();
+        call.resolve();
+    }
+
+    /** previewPlayer يُلمس من الخيط الرئيسي فقط */
+    private void stopPreview() {
+        previewHandler.post(this::releasePreview);
+    }
+
+    private void releasePreview() {
+        previewHandler.removeCallbacks(previewTimeout);
+        if (previewPlayer == null) return;
+        previewPlayer.release();
+        previewPlayer = null;
+    }
+
+    @Override
+    protected void handleOnPause() {
+        stopPreview();
+        super.handleOnPause();
     }
 
     // ==================================================================
@@ -649,7 +888,9 @@ public class AlarmPowerPlugin extends Plugin {
         ret.put("name", cfg.name);
         ret.put("lang", cfg.lang);
         ret.put("durationDays", cfg.durationDays);
-        ret.put("tone", AlarmStore.normalizeTone(cfg.tone));
+        ret.put("tone", AlarmStore.effectiveTone(ctx, cfg.tone));
+        ret.put("customToneName", AlarmStore.customToneName(ctx));
+        ret.put("hasCustomTone", AlarmStore.hasCustomTone(ctx));
         ret.put("startMillis", cfg.startMillis);
         ret.put("lastFiredKey", cfg.lastFiredKey == null ? "" : cfg.lastFiredKey);
         ret.put("lastMissedKey", cfg.lastMissedKey == null ? "" : cfg.lastMissedKey);

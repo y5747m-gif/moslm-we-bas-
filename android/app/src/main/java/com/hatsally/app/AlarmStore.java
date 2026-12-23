@@ -4,6 +4,7 @@ import android.content.Context;
 import android.content.SharedPreferences;
 import android.os.UserManager;
 
+import java.io.File;
 import java.util.Calendar;
 
 /**
@@ -37,6 +38,9 @@ public final class AlarmStore {
     private static final String K_START = "startMillis";
     private static final String K_DURATION = "durationDays";
     private static final String K_TONE = "tone";
+    private static final String K_CUSTOM_TONE_NAME = "customToneName";
+    /** نسخة نغمة المستخدم داخل التطبيق */
+    private static final String CUSTOM_TONE_FILE = "custom_alarm_tone";
     private static final String K_LAST_FIRED = "lastFiredKey";
     private static final String K_LAST_MISSED = "lastMissedKey";
     private static final String K_RINGING = "ringing";
@@ -70,7 +74,7 @@ public final class AlarmStore {
         public long startMillis = 0L;
         /** عدد الأيام أو FOREVER */
         public int durationDays = FOREVER;
-        /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent */
+        /** نغمة المنبه المختارة من الإعدادات: default | bells | classic | warm | urgent | custom */
         public String tone = "default";
         /** آخر يوم بدأ فيه الرنين فعلياً "yyyy-MM-dd" */
         public String lastFiredKey = null;
@@ -294,10 +298,62 @@ public final class AlarmStore {
             case "classic":
             case "warm":
             case "urgent":
+            case "custom":
                 return tone.trim().toLowerCase(java.util.Locale.US);
             default:
                 return "default";
         }
+    }
+
+    // ------------------------------------------------------------------
+    // نغمة المستخدم من هاتفه 🎵
+    // ------------------------------------------------------------------
+
+    /**
+     * ملف نغمة المستخدم. نحفظ نسخة كاملة داخل التخزين المحمي بالجهاز لا رابطها،
+     * فتعمل بعد حذف الملف الأصلي أو إعادة تشغيل الهاتف، وقبل فتح القفل.
+     */
+    public static File customToneFile(Context ctx) {
+        Context device = ctx.getApplicationContext().createDeviceProtectedStorageContext();
+        return new File(device.getNoBackupFilesDir(), CUSTOM_TONE_FILE);
+    }
+
+    public static boolean hasCustomTone(Context ctx) {
+        File f = customToneFile(ctx);
+        return f.isFile() && f.length() > 0L;
+    }
+
+    /** اسم النغمة كما يظهر للمستخدم، أو نص فارغ إن لم توجد نغمة */
+    public static String customToneName(Context ctx) {
+        return hasCustomTone(ctx) ? prefs(ctx).getString(K_CUSTOM_TONE_NAME, "") : "";
+    }
+
+    /** النغمة الفعلية: custom بلا ملف ← الافتراضية */
+    public static String effectiveTone(Context ctx, String tone) {
+        String t = normalizeTone(tone);
+        return "custom".equals(t) && !hasCustomTone(ctx) ? "default" : t;
+    }
+
+    public static void setTone(Context ctx, String tone) {
+        prefs(ctx).edit().putString(K_TONE, normalizeTone(tone)).commit();
+    }
+
+    public static void setCustomTone(Context ctx, String name) {
+        prefs(ctx).edit()
+            .putString(K_CUSTOM_TONE_NAME, name == null ? "" : name)
+            .putString(K_TONE, "custom")
+            .commit();
+    }
+
+    /** يُرجع false إن تعذر حذف الملف */
+    public static boolean removeCustomTone(Context ctx) {
+        File f = customToneFile(ctx);
+        if (f.exists() && !f.delete()) return false;
+        SharedPreferences p = prefs(ctx);
+        SharedPreferences.Editor e = p.edit().remove(K_CUSTOM_TONE_NAME);
+        if ("custom".equals(normalizeTone(p.getString(K_TONE, "default")))) e.putString(K_TONE, "default");
+        e.commit();
+        return true;
     }
 
     /** مفتاح اليوم المحلي "yyyy-MM-dd" - مطابق لـ getTodayKey في lib/schedule.ts */

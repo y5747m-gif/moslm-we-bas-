@@ -168,7 +168,7 @@ export function SeasonCards({ language, dark }: { language: "ar" | "en"; dark: b
           {ar ? "الكريسماس ورأس السنة الميلادية: ماذا نعتقد، وكيف نتعامل؟" : "Christmas and New Year: what we believe and how we behave"}
         </p>
       </div>
-      <div className="grid gap-4 md:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
         {cards.map((c) => (
           <div key={c.title} className={card}>
             <h3 className={`mb-3 text-sm font-black ${dark ? "text-amber-300" : "text-amber-700"}`}>{c.title}</h3>
