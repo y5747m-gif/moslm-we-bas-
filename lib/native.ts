@@ -277,17 +277,6 @@ export async function startNativeRinging(): Promise<void> {
   }
 }
 
-/** غفوة أصلية: يصمت الرنين ويعود تلقائياً حتى لو أُغلق التطبيق */
-export async function snoozeNativeAlarm(seconds: number): Promise<void> {
-  if (!isNativeApp()) return;
-  if (!(await nativeEngineAvailable())) return;
-  try {
-    await AlarmPower.snooze({ seconds });
-  } catch (e) {
-    console.warn("[Native] snooze failed:", e);
-  }
-}
-
 /** إيقاف الرنين الأصلي (بعد اكتمال التحقق بالتصوير) */
 export async function stopNativeRinging(): Promise<void> {
   if (!isNativeApp()) return;

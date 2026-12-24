@@ -1,6 +1,6 @@
 {
   "name": "hatsally-fajr-alarm",
-  "version": "5.7.0",
+  "version": "5.9.0",
   "private": true,
   "description": "هتصلي يعني هتصلي - منبه الفجر الذكي (PWA + تطبيق أندرويد APK أصلي)",
   "scripts": {
@@ -11,16 +11,17 @@
     "start": "next start",
     "lint": "eslint .",
     "typecheck": "tsc --noEmit",
-    "export:android": "CAPACITOR_EXPORT=true next build",
+    "export:android": "CAPACITOR_EXPORT=true NEXT_PUBLIC_STATIC_EXPORT=true next build",
     "cap:sync": "npx cap sync android",
     "cap:open": "npx cap open android",
-    "build:apk": "CAPACITOR_EXPORT=true next build && rm -f out/downloads/hatsally.apk && npx cap sync android",
+    "build:apk": "CAPACITOR_EXPORT=true NEXT_PUBLIC_STATIC_EXPORT=true next build && rm -f out/downloads/hatsally.apk && npx cap sync android",
     "apk:assemble": "cd android && ./gradlew assembleDebug",
     "test:vision": "npx tsx scripts/vision-test.ts",
+    "test:guard": "npx tsx scripts/verify-guard-test.ts",
     "test:alarm": "npx tsx scripts/schedule-test.ts",
     "test:session": "npx tsx scripts/session-test.ts",
     "generate:updates": "tsx scripts/generate-update-manifest.ts",
-    "test": "npm run test:alarm && npm run test:session"
+    "test": "npm run test:alarm && npm run test:session && npm run test:guard"
   },
   "dependencies": {
     "@capacitor-community/text-to-speech": "^8.0.2",

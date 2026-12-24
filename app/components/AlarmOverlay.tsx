@@ -1,12 +1,12 @@
 "use client";
 
-// شاشة المنبه: تغطي التطبيق كله أثناء الرنين والغفوة والتحقق والنجاح.
-import { useEffect, useRef, useState, type ChangeEvent } from "react";
-import { BellRing, Camera, Check, Expand, Images, Moon, RotateCcw, ScanEye, Volume2, VolumeX, X } from "lucide-react";
+// شاشة المنبه: تغطي التطبيق كله أثناء الرنين والتحقق والنجاح — لا غفوة إطلاقاً.
+import { useEffect, useState, type ChangeEvent } from "react";
+import { BellRing, Camera, Check, Expand, Images, RotateCcw, ScanEye, Volume2, VolumeX, X } from "lucide-react";
 import type { VisionCheck } from "../../lib/vision";
 import { VERSES } from "../../lib/sacredTexts";
 
-export type OverlayStage = "ringing" | "annoying" | "extreme" | "snoozed" | "verification" | "completed";
+export type OverlayStage = "ringing" | "annoying" | "extreme" | "verification" | "completed";
 
 export interface OverlayTask {
   id: "water" | "prayer" | "face";
@@ -21,6 +21,8 @@ export interface OverlayResult {
   message: string;
   checks: VisionCheck[];
   tips: string[];
+  /** "groq" = تحليل سحابي بالإنترنت، "local" = تحليل على الجهاز */
+  engine?: "groq" | "local";
 }
 
 interface Props {
@@ -32,13 +34,9 @@ interface Props {
   native: boolean;
   now: Date | null;
   ringSeconds: number;
-  snoozeUntil: number;
-  snoozeMs: number;
-  canSnooze: boolean;
   soundBlocked: boolean;
   onEnableSound: () => void;
   onWakeUp: () => void;
-  onSnooze: () => void;
   onEndDemo: () => void;
   onDone: () => void;
   tasks: OverlayTask[];
@@ -50,7 +48,6 @@ interface Props {
   capturedImage: string | null;
   analyzing: boolean;
   result: OverlayResult | null;
-  attempts: number;
   onOpenCamera: () => void;
   onCloseCamera: () => void;
   onCapture: () => void;
@@ -66,14 +63,6 @@ const TEXT = {
     soundBlocked: "المتصفح حجب الصوت — اضغط هنا لتشغيله",
     demo: "تجربة",
     endDemo: "إنهاء التجربة",
-    holdSnooze: "اضغط مطولاً ٣ ثوانٍ للغفوة",
-    minutes: "٥ دقائق",
-    seconds: "١٠ ثوانٍ",
-    snoozeOnce: "غفوة واحدة فقط",
-    snoozedTitle: "غفوة قصيرة",
-    ringsAgain: "يعود الرنين خلال",
-    keepOpen: "أبقِ هذه الصفحة مفتوحة حتى يعود الرنين",
-    nativeSnooze: "سيرنّ الهاتف حتى لو أغلقت التطبيق",
     step: "الخطوة",
     of: "من",
     example: "مثال",
@@ -87,7 +76,6 @@ const TEXT = {
     viewMine: "صورتك",
     zoomCaption: "اضغط ✕ للإغلاق",
     grid: "شبكة التوجيه",
-    confirmAnyway: "تأكيد على أي حال",
     tryAgain: "حاول مرة أخرى",
     keepArmed: "المنبه باقٍ لموعده القادم",
     demoDone: "انتهت التجربة",
@@ -99,14 +87,6 @@ const TEXT = {
     soundBlocked: "Your browser blocked sound — tap here to turn it on",
     demo: "Demo",
     endDemo: "End demo",
-    holdSnooze: "Hold for 3 seconds to snooze",
-    minutes: "5 min",
-    seconds: "10 s",
-    snoozeOnce: "Only one snooze",
-    snoozedTitle: "Short snooze",
-    ringsAgain: "Ringing again in",
-    keepOpen: "Keep this page open so it can ring again",
-    nativeSnooze: "Your phone will ring even if you close the app",
     step: "Step",
     of: "of",
     example: "Example",
@@ -120,7 +100,6 @@ const TEXT = {
     viewMine: "Your photo",
     zoomCaption: "Tap ✕ to close",
     grid: "Guide grid",
-    confirmAnyway: "Confirm anyway",
     tryAgain: "Try again",
     keepArmed: "Your alarm stays set for next time",
     demoDone: "Demo finished",
@@ -138,7 +117,6 @@ const BACKGROUNDS: Record<OverlayStage, string> = {
   ringing: "radial-gradient(120% 80% at 50% 0%, #0d5c46 0%, #062019 55%, #040b0a 100%)",
   annoying: "radial-gradient(120% 80% at 50% 0%, #8a4b07 0%, #2a1704 55%, #0b0703 100%)",
   extreme: "radial-gradient(120% 80% at 50% 0%, #9f1d1d 0%, #330707 55%, #0d0303 100%)",
-  snoozed: "radial-gradient(120% 80% at 50% 0%, #1f2a5c 0%, #0b1024 55%, #05070f 100%)",
   verification: "radial-gradient(120% 70% at 50% 0%, #0b3b31 0%, #061714 55%, #040b0a 100%)",
   completed: "radial-gradient(120% 80% at 50% 0%, #0f766e 0%, #052b25 55%, #040b0a 100%)",
 };
@@ -163,32 +141,6 @@ export default function AlarmOverlay(props: Props) {
     };
   }, []);
 
-  // الغفوة بالضغط المطوّل
-  const [hold, setHold] = useState(0);
-  const holdTimer = useRef<ReturnType<typeof setInterval> | null>(null);
-  const stopHold = () => {
-    if (holdTimer.current) clearInterval(holdTimer.current);
-    holdTimer.current = null;
-    setHold(0);
-  };
-  const startHold = () => {
-    if (holdTimer.current) return;
-    const started = Date.now();
-    holdTimer.current = setInterval(() => {
-      const progress = Math.min(100, (Date.now() - started) / 30);
-      setHold(progress);
-      if (progress >= 100) {
-        stopHold();
-        props.onSnooze();
-      }
-    }, 50);
-  };
-  useEffect(
-    () => () => {
-      if (holdTimer.current) clearInterval(holdTimer.current);
-    },
-    [],
-  );
 
   const time = props.now
     ? props.now.toLocaleTimeString(ar ? "ar-EG" : "en-US", { hour: "2-digit", minute: "2-digit" })
@@ -214,7 +166,7 @@ export default function AlarmOverlay(props: Props) {
           )}
         </div>
 
-        {soundBlocked && stage !== "completed" && stage !== "snoozed" && (
+        {soundBlocked && stage !== "completed" && (
           <button onClick={props.onEnableSound} className="mt-2 flex w-full items-center justify-center gap-2 rounded-2xl bg-amber-400 px-4 py-4 text-base font-black text-black animate-pulse">
             <VolumeX className="h-5 w-5 shrink-0" /> {x.soundBlocked}
           </button>
@@ -240,43 +192,8 @@ export default function AlarmOverlay(props: Props) {
               <button onClick={props.onWakeUp} className="flex h-16 w-full items-center justify-center gap-2 rounded-full bg-white text-lg font-black text-black shadow-xl active:scale-[0.98]">
                 <Check className="h-6 w-6" /> {x.wake}
               </button>
-              {props.canSnooze ? (
-                <button
-                  onPointerDown={startHold}
-                  onPointerUp={stopHold}
-                  onPointerLeave={stopHold}
-                  onPointerCancel={stopHold}
-                  onKeyDown={(e) => {
-                    if (!e.repeat && (e.key === "Enter" || e.key === " ")) startHold();
-                  }}
-                  onKeyUp={stopHold}
-                  onContextMenu={(e) => e.preventDefault()}
-                  className="relative h-14 w-full touch-none overflow-hidden rounded-full border border-white/25 bg-white/5 text-sm font-bold"
-                >
-                  <span className="absolute inset-y-0 start-0 bg-white/25" style={{ width: `${hold}%` }} />
-                  <span className="relative">
-                    💤 {tr("snooze")} {props.snoozeMs >= 60_000 ? x.minutes : x.seconds} · {x.holdSnooze}
-                  </span>
-                </button>
-              ) : (
-                <p className="rounded-full border border-red-300/30 bg-red-500/20 py-3 text-sm font-bold text-red-100">{tr("snoozeUsed")}</p>
-              )}
               <p className="text-xs leading-relaxed text-white/60">🔒 {x.onlyPhotos}</p>
             </div>
-          </div>
-        )}
-
-        {stage === "snoozed" && (
-          <div className="flex flex-1 flex-col items-center justify-center text-center">
-            <Moon className="mb-4 h-14 w-14 text-indigo-200" />
-            <h2 className="text-2xl font-black">{x.snoozedTitle}</h2>
-            <p className="mt-4 text-sm text-white/60">{x.ringsAgain}</p>
-            <p className="mt-1 font-mono text-6xl font-bold">{clock((props.snoozeUntil - (props.now?.getTime() ?? Date.now())) / 1000)}</p>
-            <p className="mt-4 max-w-xs text-sm text-white/60">{props.native ? x.nativeSnooze : x.keepOpen}</p>
-            <p className="mt-1 text-xs text-white/40">{x.snoozeOnce}</p>
-            <button onClick={props.onWakeUp} className="mt-10 flex h-14 w-full items-center justify-center gap-2 rounded-full bg-white text-base font-black text-black">
-              <Check className="h-5 w-5" /> {x.wake}
-            </button>
           </div>
         )}
 
@@ -320,7 +237,7 @@ export default function AlarmOverlay(props: Props) {
 }
 
 function Verification(props: Props) {
-  const { language, tr, tasks, taskIndex, capturedImage, result, analyzing, cameraOpen, cameraError, attempts } = props;
+  const { language, tr, tasks, taskIndex, capturedImage, result, analyzing, cameraOpen, cameraError } = props;
   const x = TEXT[language];
   const ar = language === "ar";
   const task = tasks[taskIndex];
@@ -329,8 +246,12 @@ function Verification(props: Props) {
   const [showGrid, setShowGrid] = useState(true);
   if (!task) return null;
   const mirrored = task.id === "face";
-  const lowConfidence = !!result && !result.valid;
-  const canForce = lowConfidence && (result.confidence >= 30 || attempts >= 2);
+  // لا «تأكيد على أي حال» أبداً — كان يمرّر أي صورة بعد محاولتين ويوقف المنبه.
+  // النجاح وحده (valid) يتقدم، والفشل يعيد التصوير فقط.
+  const failed = !!result && !result.valid;
+  // كاميرا حية فقط أثناء الرنين الحقيقي: رفع المعرض متاح فقط عند تعذر
+  // كاميرا التطبيق (حالة الخطأ) أو في التجربة — يمنع تمرير صورة قديمة جاهزة.
+  const galleryAllowed = props.demo || cameraError !== null;
   const denied = cameraError === "denied" || cameraError === "";
   const missing = cameraError === "missing" || cameraError === "unsupported";
 
@@ -378,7 +299,7 @@ function Verification(props: Props) {
             >
               <ScanEye className="h-3 w-3" /> {x.grid}
             </button>
-            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+            {galleryAllowed && <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />}
           </div>
         </div>
       </div>
@@ -447,30 +368,42 @@ function Verification(props: Props) {
             <button onClick={props.onOpenCamera} className="flex items-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-bold text-black">
               <Camera className="h-4 w-4" /> {tr("tapToOpenCamera")}
             </button>
-            <PhotoButton label={x.phoneCamera} face={task.id === "face"} onChange={props.onFileUpload} />
+            {galleryAllowed && <PhotoButton label={x.phoneCamera} face={task.id === "face"} onChange={props.onFileUpload} />}
           </div>
         )}
       </div>
 
+      {result && (
+        <p className={`mt-2 text-center text-[11px] font-bold ${result.engine === "groq" ? "text-sky-300" : "text-white/50"}`}>
+          {result.engine === "groq" ? `☁️ ${tr("engineCloud")}` : `📴 ${tr("engineLocal")}`}
+        </p>
+      )}
+
       {cameraError === null && capturedImage && (
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <button
-            onClick={props.onConfirm}
-            disabled={analyzing}
-            className={`flex h-14 items-center justify-center gap-2 rounded-full text-sm font-black disabled:opacity-60 ${lowConfidence && !canForce ? "bg-amber-400 text-black" : "bg-emerald-400 text-black"}`}
-          >
-            {analyzing ? (
-              tr("aiAnalyzing")
-            ) : lowConfidence && !canForce ? (
-              <>
-                <RotateCcw className="h-4 w-4" /> {x.tryAgain}
-              </>
-            ) : (
-              <>
-                <Check className="h-4 w-4" /> {canForce ? x.confirmAnyway : tr("confirm")}
-              </>
-            )}
-          </button>
+          {failed ? (
+            <button
+              onClick={props.onRetake}
+              disabled={analyzing}
+              className="flex h-14 items-center justify-center gap-2 rounded-full bg-amber-400 text-sm font-black text-black disabled:opacity-60"
+            >
+              <RotateCcw className="h-4 w-4" /> {x.tryAgain}
+            </button>
+          ) : (
+            <button
+              onClick={props.onConfirm}
+              disabled={analyzing}
+              className="flex h-14 items-center justify-center gap-2 rounded-full bg-emerald-400 text-sm font-black text-black disabled:opacity-60"
+            >
+              {analyzing ? (
+                tr("aiAnalyzing")
+              ) : (
+                <>
+                  <Check className="h-4 w-4" /> {tr("confirm")}
+                </>
+              )}
+            </button>
+          )}
           <button onClick={props.onRetake} disabled={analyzing} className="flex h-14 items-center justify-center gap-2 rounded-full border border-white/25 bg-white/5 text-sm font-bold disabled:opacity-50">
             <RotateCcw className="h-4 w-4" /> {tr("retake")}
           </button>
@@ -486,14 +419,16 @@ function Verification(props: Props) {
               {tr("cancel")}
             </button>
           </div>
-          <div className="mt-2 flex items-center justify-center gap-2 text-xs">
-            <Images className="h-4 w-4 text-emerald-300" />
-            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
-          </div>
+          {galleryAllowed && (
+            <div className="mt-2 flex items-center justify-center gap-2 text-xs">
+              <Images className="h-4 w-4 text-emerald-300" />
+              <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+            </div>
+          )}
         </>
       )}
 
-      {result && !result.valid && result.checks.length > 0 && (
+      {result && !result.valid && (result.checks.length > 0 || result.tips.length > 0) && (
         <div className="mt-3 space-y-2 rounded-3xl border border-white/10 bg-black/40 p-3">
           <div className="grid grid-cols-2 gap-1.5">
             {result.checks.map((c) => (

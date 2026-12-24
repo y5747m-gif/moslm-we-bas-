@@ -114,10 +114,19 @@ jobs:
       - name: Test web engines
         run: npm test
 
+      # مفتاح Groq (اختياري): يُضمَّن في بناء الويب الثابت/APK عبر NEXT_PUBLIC_
+      # ⚠️ أي مفتاح مضمن في الحزمة يمكن استخراجه — للويب يُفضَّل GROQ_API_KEY
+      # على الخادم فقط (مسار /api/verify)، وللـAPK مفتاح خاص بكل مستخدم من الإعدادات.
       - name: Build production web
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NEXT_PUBLIC_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: npm run build
 
       - name: Export web and sync Capacitor
+        env:
+          GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
+          NEXT_PUBLIC_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: npm run build:apk
 
       - name: Test native alarm engine

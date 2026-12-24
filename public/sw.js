@@ -1,8 +1,8 @@
 // HatSally - هتصلي يعني هتصلي - Service Worker v14
 // Features: Auto update, browser-only best-effort reminders, offline face models
 importScripts("/alarm-engine-config.js");
-const CACHE_NAME = "hatsally-v14-5.7.0";
-const APP_VERSION = "5.7.0";
+const CACHE_NAME = "hatsally-v16-5.9.0";
+const APP_VERSION = "5.9.0";
 const PRECACHE_URLS = [
   "/",
   "/icons/icon-192x192.png",

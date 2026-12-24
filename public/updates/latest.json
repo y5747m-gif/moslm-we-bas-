@@ -1,23 +1,21 @@
 {
-  "version": "5.7.0",
-  "versionCode": 57000,
+  "version": "5.9.0",
+  "versionCode": 59000,
   "sizeLabel": "6.1 MB",
-  "sizeBytes": 6432125,
+  "sizeBytes": 6438485,
   "downloadUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest/download/hatsally.apk",
   "releasePageUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest",
-  "updatedAt": "2026-12-23T13:39:09.287Z",
+  "updatedAt": "2026-12-24T15:15:47.917Z",
   "notes": [
     {
-      "version": "5.7.0",
+      "version": "5.9.0",
       "ar": [
-        "اختر نغمة المنبه من هاتفك: أي ملف صوتي أو أي نغمة من نغمات الهاتف، وترنّ حتى والتطبيق مغلق",
-        "ضبط كل الصفحات في منتصف الشاشة: لم تعد صفحة المنبه مقصوصة من الجهة اليسرى",
-        "الشريط العلوي لا يخرج عن الشاشة ولا يختفي خلف ساعة الهاتف"
+        "لا غفوة بعد اليوم: حُذف زر الغفوة نهائياً من التطبيق ومن محرك الهاتف الأصلي — الرنين لا يتوقف إلا بعد تصوير الصنبور والمصلاة ووجهك بعينين مفتوحتين",
+        "تشديد إضافي ضد الخداع: التصوير بالكاميرا الحية فقط أثناء الرنين الحقيقي، ورفض صور الشاشات والصور الجاهزة والمعاد استعمالها"
       ],
       "en": [
-        "Use your own alarm tone: any audio file or ringtone on your phone, and it rings even when the app is closed",
-        "All pages are now centered on the screen: the Alarm page is no longer cut off at the side",
-        "The top bar fits the screen and no longer hides behind the phone's status bar"
+        "No snooze anymore: the snooze button and the native snooze path are removed for good — the alarm only stops after you photograph the tap, the prayer mat, and your face with eyes open",
+        "Extra anti-cheat hardening: live-camera capture only during a real ring, and rejection of screen, pre-made or reused photos"
       ]
     }
   ]
