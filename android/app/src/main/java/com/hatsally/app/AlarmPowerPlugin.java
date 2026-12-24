@@ -189,7 +189,6 @@ public class AlarmPowerPlugin extends Plugin {
             // لا نغيّر تسليح المستخدم: الرنين اليدوي/الاختباري يعمل مستقلاً
             AlarmScheduler.cancelSnooze(ctx);
             AlarmStore.setCapped(ctx, false);
-            AlarmStore.setSnoozeCount(ctx, 0);
             AlarmStore.setRinging(ctx, true);
             AlarmScheduler.startGuardService(ctx, AlarmGuardService.ACTION_RING_FORCE);
             call.resolve(buildState(ctx));
@@ -207,7 +206,6 @@ public class AlarmPowerPlugin extends Plugin {
             AlarmStore.setRinging(ctx, false);
             AlarmStore.setVerificationRequired(ctx, false);
             AlarmStore.clearRingSession(ctx);
-            AlarmStore.setSnoozeCount(ctx, 0);
             AlarmGuardService.requestStopRinging(ctx);
             AlarmScheduler.scheduleNext(ctx);
             call.resolve(buildState(ctx));
@@ -216,26 +214,10 @@ public class AlarmPowerPlugin extends Plugin {
         }
     }
 
-    /** غفوة: يصمت الرنين الآن ويعود عبر AlarmManager حتى لو أُغلق التطبيق. */
+    /** الغفوة أُلغيت نهائياً (5.9.0): الرنين لا يتوقف إلا بإكمال التحقق بالتصوير */
     @PluginMethod
     public void snooze(PluginCall call) {
-        try {
-            Context ctx = getContext();
-            int seconds = Math.max(5, Math.min(900, readInt(call, "seconds", 300)));
-            // حد أصلي صارم: غفوة واحدة فقط لكل جلسة رنين — لا تعتمد على الواجهة وحدها
-            if (AlarmStore.snoozeCount(ctx) >= 1) {
-                call.reject("snooze already used for this ring");
-                return;
-            }
-            AlarmStore.setSnoozeCount(ctx, 1);
-            // الترتيب مهم: سجّل الغفوة قبل إيقاف الرنين حتى لا يُعد اكتمالاً
-            AlarmScheduler.scheduleSnooze(ctx, System.currentTimeMillis() + seconds * 1000L);
-            AlarmStore.setRinging(ctx, false);
-            AlarmGuardService.requestSnooze(ctx);
-            call.resolve(buildState(ctx));
-        } catch (Throwable t) {
-            call.reject("snooze failed: " + t.getMessage());
-        }
+        call.reject("snooze is disabled: the alarm only stops after photo verification");
     }
 
     /**
@@ -903,7 +885,6 @@ public class AlarmPowerPlugin extends Plugin {
         ret.put("lastFiredKey", cfg.lastFiredKey == null ? "" : cfg.lastFiredKey);
         ret.put("lastMissedKey", cfg.lastMissedKey == null ? "" : cfg.lastMissedKey);
         ret.put("verificationRequired", AlarmStore.isVerificationRequired(ctx));
-        ret.put("snoozeUntil", AlarmStore.snoozeUntil(ctx));
         ret.put("scheduleStatus", AlarmStore.scheduleStatus(ctx));
         ret.put("graceMinutes", AlarmConstants.DEFAULT_GRACE_MINUTES);
         ret.put("nextFireAt", next);

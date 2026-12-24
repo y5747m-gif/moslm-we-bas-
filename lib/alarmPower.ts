@@ -45,8 +45,6 @@ export interface NativeAlarmState {
   lastFiredKey: string;
   lastMissedKey: string;
   verificationRequired: boolean;
-  /** نهاية الغفوة الحالية (epoch millis) أو 0 */
-  snoozeUntil: number;
   scheduleStatus: "EXACT_SCHEDULED" | "INEXACT_SCHEDULED" | "FAILED" | "NO_PERMISSION" | "EXPIRED" | "NO_VALID_TIME" | "NO_VALID_DAYS";
   graceMinutes: number;
   /** الموعد القادم (epoch millis) أو 0 */
@@ -98,7 +96,6 @@ export interface AlarmPowerPlugin {
   getState(): Promise<NativeAlarmState>;
   startRinging(): Promise<NativeAlarmState>;
   stopRinging(): Promise<NativeAlarmState>;
-  snooze(options: { seconds: number }): Promise<NativeAlarmState>;
   /** حفظ النغمة وحدها بدون إعادة تسليح المنبه */
   setTone(options: { tone: string }): Promise<NativeAlarmState>;
   /** يفتح منتقي الملفات أو نغمات النظام، وينسخ النغمة المختارة داخل التطبيق */

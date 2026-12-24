@@ -62,9 +62,7 @@ import { AlarmPower } from "../lib/alarmPower";
 import { Siren, VIBRATION, isAlarmToneId, type AlarmToneId, type SirenLevel } from "../lib/alarmSound";
 import {
   SESSION_KEY,
-  MAX_SNOOZES,
   stageForElapsed,
-  snoozeDurationMs,
   parseSession,
   resumeSession,
   type AlarmSession,
@@ -80,8 +78,6 @@ import {
   stopNativeSpeech,
   scheduleNativeAlarm,
   cancelNativeAlarm,
-  snoozeNativeAlarm,
-  startNativeRinging,
   syncNativeAlarm,
   getNativeAlarmState,
   testNativeRing,
@@ -98,7 +94,7 @@ import {
   type NativeAlarmState,
 } from "../lib/native";
 
-type AlarmStage = "idle" | "ringing" | "annoying" | "extreme" | "snoozed" | "verification" | "completed";
+type AlarmStage = "idle" | "ringing" | "annoying" | "extreme" | "verification" | "completed";
 
 const isRingingStage = (s: AlarmStage) => s === "ringing" || s === "annoying" || s === "extreme";
 /** يمكن أن يبدأ منبه جديد (حتى لو بقيت شاشة النجاح مفتوحة من أمس) */
@@ -235,7 +231,6 @@ const translations = {
     nightmareMode: "وضع الكابوس - لا يُحتمل!",
     ringingSince: "يرن منذ",
     wokeUp: "استيقظت ✓",
-    snooze: "غفوة",
     sec: "ث",
     min: "د",
     hello: "مرحباً",
@@ -427,9 +422,6 @@ const translations = {
     hardToCloseTitle: "لا يوجد زر إيقاف 🔒",
     hardToCloseDesc: "يتوقف فقط بعد تصوير صنبور المياه والمصلاة ووجهك",
     notificationWillReturn: "إن مسحت الإشعار يعود",
-    snoozeLimited: "غفوة واحدة فقط (٥ دقائق)",
-    snoozeUsed: "تم استخدام الغفوة - لن يتوقف الآن!",
-    holdToSnooze: "اضغط مطولاً 3 ثواني للغفوة",
     days: {
       sat: "السبت",
       sun: "الأحد",
@@ -648,7 +640,6 @@ const translations = {
     nightmareMode: "Nightmare mode - unbearable!",
     ringingSince: "Ringing since",
     wokeUp: "I'm awake ✓",
-    snooze: "Snooze",
     sec: "s",
     min: "m",
     hello: "Hello",
@@ -840,9 +831,6 @@ const translations = {
     hardToCloseTitle: "There is no off button 🔒",
     hardToCloseDesc: "It stops only after you photograph the tap, the prayer mat and your face",
     notificationWillReturn: "Swipe the notification away and it comes back",
-    snoozeLimited: "One snooze only (5 min)",
-    snoozeUsed: "Snooze used - won't stop now!",
-    holdToSnooze: "Hold 3 seconds to snooze",
     days: {
       sat: "Saturday",
       sun: "Sunday",
@@ -1056,8 +1044,6 @@ export default function Page() {
   const [durationDays, setDurationDays] = useState<number | 'forever'>('forever'); // forever or 7/14/30
   const [customDuration, setCustomDuration] = useState<number>(30);
   const [alarmStartDate, setAlarmStartDate] = useState<string | null>(null);
-  const [snoozeCount, setSnoozeCount] = useState(0);
-  const [snoozeUntil, setSnoozeUntil] = useState(0);
   const [isDemo, setIsDemo] = useState(false);
   const [soundBlocked, setSoundBlocked] = useState(false);
   /** بداية الرنين الحالي، وأول رنين لهذا الموعد (للتصعيد وحفظ الجلسة) */
@@ -1105,9 +1091,8 @@ export default function Page() {
   // قفل يمنع الرنين المزدوج: محرك الويب + المحرك الأصلي + مستمع التنبيه
   // قد يكتشفون الموعد في نفس اللحظة (صوت ونداء مضاعف = كارثة 😅)
   const ringLockRef = useRef(false);
-  /** وقت آخر إنهاء/غفوة: لتجاهل قراءة رنين قديمة من المحرك الأصلي */
+  /** وقت آخر إنهاء: لتجاهل قراءة رنين قديمة من المحرك الأصلي */
   const completedAtRef = useRef(0);
-  const snoozedAtRef = useRef(0);
 
   const videoRef = useRef<HTMLVideoElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
@@ -1240,8 +1225,6 @@ export default function Page() {
         ringStartRef.current = session.startedAt;
         firstRingRef.current = session.firstRingAt;
         ringLockRef.current = true;
-        setSnoozeCount(session.snoozeCount);
-        setSnoozeUntil(session.snoozeUntil);
         setCurrentVerificationIndex(session.verificationIndex);
         setAlarmStage(session.stage);
       }
@@ -1584,7 +1567,7 @@ export default function Page() {
     };
   }, []);
 
-  /** إيقاف كل صوت واهتزاز (عند الغفوة أو الاكتمال) */
+  /** إيقاف كل صوت واهتزاز (عند الاكتمال) */
   const silence = useCallback(() => {
     sirenRef.current?.stop();
     if ("speechSynthesis" in window) {
@@ -1746,8 +1729,6 @@ export default function Page() {
     ringStartRef.current = opts?.startedAt || Date.now();
     firstRingRef.current = ringStartRef.current;
     setIsDemo(demo);
-    setSnoozeCount(0);
-    setSnoozeUntil(0);
     setTimeSinceRinging(0);
     setVerificationTasks((prev) => prev.map((task) => ({ ...task, completed: false, image: null })));
     setCurrentVerificationIndex(0);
@@ -1902,16 +1883,7 @@ export default function Page() {
       }
       const stage = alarmStageRef.current;
       const fresh = st.ringing && st.ringStartedAt > completedAtRef.current;
-      if (st.snoozeUntil > Date.now() && canStartRing(stage)) {
-        // غفوة أصلية ما زالت قائمة (أُعيد فتح التطبيق أثناءها)
-        setSnoozeCount(1);
-        setSnoozeUntil(st.snoozeUntil);
-        setAlarmStage("snoozed");
-      } else if (fresh && stage === "snoozed" && st.ringStartedAt > snoozedAtRef.current) {
-        ringStartRef.current = st.ringStartedAt;
-        setSnoozeUntil(0);
-        setAlarmStage("ringing");
-      } else if (fresh && canStartRing(stage)) {
+      if (fresh && canStartRing(stage)) {
         console.log("⏰ Native engine is ringing → showing the alarm screen");
         triggerAlarmRef.current({ nativeOrigin: true, startedAt: st.ringStartedAt });
       } else if (st.verificationRequired && !st.ringing && stage === "idle") {
@@ -2007,8 +1979,8 @@ export default function Page() {
     }
   }, [isNativeApp, triggerAlarm, language, appVersion]);
 
-  // منع الإغلاق السهل أثناء الرنين/الغفوة/التحقق (ليس في التجربة)
-  const blocking = !isDemo && (isRingingStage(alarmStage) || alarmStage === "verification" || alarmStage === "snoozed");
+  // منع الإغلاق السهل أثناء الرنين/التحقق (ليس في التجربة)
+  const blocking = !isDemo && (isRingingStage(alarmStage) || alarmStage === "verification");
   useEffect(() => {
     if (!blocking) return;
     const title = language === "ar" ? `⏰ المنبه لا يزال يعمل - ${userName}` : `⏰ Alarm still on - ${userName}`;
@@ -2121,24 +2093,6 @@ export default function Page() {
     };
   }, [alarmStage, isDemo, fastMode, isNativeApp, userName]);
 
-  // انتهاء الغفوة ← رنين من جديد
-  useEffect(() => {
-    if (alarmStage !== "snoozed") return;
-    const check = () => {
-      if (Date.now() < snoozeUntil) return;
-      ringStartRef.current = Date.now();
-      setTimeSinceRinging(0);
-      setSnoozeUntil(0);
-      setAlarmStage("ringing");
-      if (!isNativeApp) void enforceRinging();
-    };
-    const id = setInterval(check, 500);
-    document.addEventListener("visibilitychange", check);
-    return () => {
-      clearInterval(id);
-      document.removeEventListener("visibilitychange", check);
-    };
-  }, [alarmStage, snoozeUntil, isNativeApp]);
 
   // حفظ الجلسة: إعادة التحميل أثناء المنبه لا تُسكته
   useEffect(() => {
@@ -2152,13 +2106,11 @@ export default function Page() {
         stage: alarmStage,
         startedAt: ringStartRef.current,
         firstRingAt: firstRingRef.current || ringStartRef.current,
-        snoozeCount,
-        snoozeUntil,
         verificationIndex: currentVerificationIndex,
       };
       localStorage.setItem(SESSION_KEY, JSON.stringify(session));
     } catch {}
-  }, [hydrated, isDemo, isNativeApp, alarmStage, snoozeCount, snoozeUntil, currentVerificationIndex]);
+  }, [hydrated, isDemo, isNativeApp, alarmStage, currentVerificationIndex]);
 
   // تعديل الوقت/الأيام والمنبه مضبوط: احفظ وأبلغ الـ SW (نسخة المتصفح)
   useEffect(() => {
@@ -2200,7 +2152,6 @@ export default function Page() {
     // تسليح جديد = يوم جديد: امسح علامة الرنين السابق حتى يرنّ اليوم لو أعيد الضبط
     try { localStorage.removeItem("hatsally-last-fired"); } catch {}
     setAlarmStartDate(startDate);
-    setSnoozeCount(0);
     setIsAlarmActive(true);
     setAlarmStage("idle");
     setTimeSinceRinging(0);
@@ -2258,8 +2209,6 @@ export default function Page() {
 
   const handleWakeUp = () => {
     // الصوت لا يتوقف: ينتقل إلى نغمة التحقق حتى تكتمل الصور الثلاث
-    if (alarmStage === "snoozed" && isNativeApp) void startNativeRinging();
-    setSnoozeUntil(0);
     setAlarmStage("verification");
     setCurrentVerificationIndex(0);
     setVerificationAttempts(0);
@@ -2267,18 +2216,6 @@ export default function Page() {
     setAiResult(null);
     // فتح الكاميرا تلقائياً للمهمة الأولى (داخل ضغطة المستخدم فيُقبل طلب الصلاحية)
     void openCamera(verificationTasks[0]?.id);
-  };
-
-  const handleSnooze = () => {
-    if (snoozeCount >= MAX_SNOOZES) return;
-    const duration = snoozeDurationMs(isDemo && fastMode);
-    silence();
-    snoozedAtRef.current = Date.now();
-    setSnoozeCount((count) => count + 1);
-    setSnoozeUntil(Date.now() + duration);
-    setAlarmStage("snoozed");
-    // المحرك الأصلي هو من يعيد الرنين حتى لو أُغلق التطبيق
-    if (isNativeApp) void snoozeNativeAlarm(Math.round(duration / 1000));
   };
 
   // تنزيل مباشر من نفس الموقع: لا فتح GitHub ولا تحويل المستخدم لصفحة أخرى.
@@ -2610,8 +2547,6 @@ export default function Page() {
     stopCamera();
     setAlarmStage("idle");
     setTimeSinceRinging(0);
-    setSnoozeCount(0);
-    setSnoozeUntil(0);
     setVerificationTasks((prev) => prev.map((task) => ({ ...task, completed: false, image: null })));
     setCurrentVerificationIndex(0);
     setVerificationAttempts(0);
@@ -4497,15 +4432,11 @@ export default function Page() {
           native={isNativeApp}
           now={currentTime}
           ringSeconds={timeSinceRinging}
-          snoozeUntil={snoozeUntil}
-          snoozeMs={snoozeDurationMs(isDemo && fastMode)}
-          canSnooze={snoozeCount < MAX_SNOOZES}
           soundBlocked={soundBlocked && !!soundLevel && webSound && !muted}
           onEnableSound={() => {
             if (soundLevel) void siren().play(soundLevel).then((ok) => setSoundBlocked(!ok));
           }}
           onWakeUp={handleWakeUp}
-          onSnooze={handleSnooze}
           onEndDemo={endDemo}
           onDone={dismissSuccess}
           tasks={verificationTasks}

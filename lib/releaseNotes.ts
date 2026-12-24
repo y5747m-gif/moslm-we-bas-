@@ -11,7 +11,7 @@
  * التطبيق ليعرف إن وُجد تحديث أحدث من نسخته.
  */
 
-export const APP_VERSION = "5.8.0";
+export const APP_VERSION = "5.9.0";
 
 export interface ReleaseNote {
   version: string;
@@ -20,6 +20,17 @@ export interface ReleaseNote {
 }
 
 export const RELEASE_NOTES: ReleaseNote[] = [
+  {
+    version: "5.9.0",
+    ar: [
+      "لا غفوة بعد اليوم: حُذف زر الغفوة نهائياً من التطبيق ومن محرك الهاتف الأصلي — الرنين لا يتوقف إلا بعد تصوير الصنبور والمصلاة ووجهك بعينين مفتوحتين",
+      "تشديد إضافي ضد الخداع: التصوير بالكاميرا الحية فقط أثناء الرنين الحقيقي، ورفض صور الشاشات والصور الجاهزة والمعاد استعمالها",
+    ],
+    en: [
+      "No snooze anymore: the snooze button and the native snooze path are removed for good — the alarm only stops after you photograph the tap, the prayer mat, and your face with eyes open",
+      "Extra anti-cheat hardening: live-camera capture only during a real ring, and rejection of screen, pre-made or reused photos",
+    ],
+  },
   {
     version: "5.8.0",
     ar: [
