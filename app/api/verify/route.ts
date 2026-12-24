@@ -4,8 +4,8 @@
  * POST { image: dataUrl, task: "water"|"prayer"|"face" }
  * المفتاح GROQ_API_KEY يعيش هنا server-side فقط ولا يصل للمتصفح أبداً.
  * في بناء APK الثابت (output: export) لا يوجد خادم — العميل يتخطى
- * هذا المسار تماماً (NEXT_PUBLIC_STATIC_EXPORT) ويستخدم المفتاح
- * الاختياري المضرس وقت البناء، وإلا المحرك المحلي.
+ * هذا المسار تماماً (NEXT_PUBLIC_STATIC_EXPORT) ويستخدم المحرك المحلي
+ * على الجهاز. لا يوجد مفتاح مضمَّن في حزمة APK أبداً.
  */
 import { NextResponse } from "next/server";
 import { callGroqVision, type GroqTask } from "../../../lib/groqVerify";

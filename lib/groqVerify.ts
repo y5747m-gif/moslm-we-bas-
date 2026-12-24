@@ -6,12 +6,11 @@
  * وعند غياب الإنترنت / المفتاح / تعذر الاتصال: يرجع المنسّق في
  * lib/verify.ts تلقائياً للمحرك المحلي على الجهاز (lib/vision + lib/face).
  *
- * ترتيب مصادر المفتاح:
- *  1) نسخة الويب: مسار الخادم POST /api/verify. المفتاح GROQ_API_KEY
- *     يعيش على الخادم server-side (Vercel) ولا يظهر للمتصفح أبداً.
- *  2) APK/الويب الثابت فقط: NEXT_PUBLIC_GROQ_API_KEY الاختياري زمن البناء.
- *     ⚠️ يصبح المفتاح داخل حزمة التطبيق ويمكن استخراجه منها؛ لذلك لا يُستخدم
- *     هذا المسار في نسخة الويب العادية.
+ * ترتيب مصادر التحليل السحابي:
+ *  1) نسخة الويب على Vercel: مسار الخادم POST /api/verify. المفتاح GROQ_API_KEY
+ *     يعيش على الخادم server-side (Vercel) ولا يظهر للمتصفح ولا للحزمة أبداً.
+ *  2) بناء APK/الويب الثابت (التطبيق اللي بينزل على الهاتف): لا خادم ولا مفتاح
+ *     مضمَّن أبداً — يرجع المنسّق تلقائياً للمحرك المحلي على الجهاز.
  *
  * لا يوجد مفتاح مستخدم محفوظ على الجهاز. آمن للاستيراد من الخادم (route.ts)
  * والمتصفح معاً: لا لمس لـ window إلا محمياً بـ typeof، ولا أسرار في أعلى الوحدة.
@@ -45,8 +44,8 @@ const REQUEST_TIMEOUT_MS = 14_000;
 
 /** النماذج البصرية بالترتيب: الأساسي (قابل للضبط) ثم الاحتياطي عند رفض النموذج */
 export function groqModels(): string[] {
-  const custom =
-    typeof process !== "undefined" ? process.env.NEXT_PUBLIC_GROQ_MODEL?.trim() : "";
+  // نموذج بديل اختياري — الخادم فقط (لا أسرار ولا إعدادات عامة في حزمة التطبيق).
+  const custom = typeof process !== "undefined" ? process.env.GROQ_MODEL?.trim() : "";
   const primary = custom || DEFAULT_MODEL;
   return [...new Set([primary, FALLBACK_MODEL])];
 }
@@ -194,7 +193,7 @@ export function combineOnlineVerdict(input: OnlineCombineInput): {
 }
 
 // ------------------------------------------------------------------
-// نداء Groq من الخادم، أو من بناء APK الثابت عند تفعيله
+// نداء Groq من الخادم فقط (Vercel /api/verify) — لا استدعاء مباشر من المتصفح
 // ------------------------------------------------------------------
 function withTimeoutSignal(ms: number): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
@@ -291,31 +290,28 @@ async function callServerRoute(imageDataUrl: string, task: GroqTask): Promise<Se
 }
 
 /**
- * محاولة التحليل السحابي. تعيد null عند «غير متاح» (لا إنترنت، لا مفتاح،
- * خطأ اتصال) فيرجع المنادي للمحرك المحلي — ولا تعيد «ناجح» أبداً عند الفشل.
+ * محاولة التحليل السحابي. تعيد null عند «غير متاح» (لا إنترنت، لا خادم)
+ * فيرجع المنادي للمحرك المحلي — ولا تعيد «ناجح» أبداً عند الفشل.
  * إن ردّ Groq بحكم (حتى لو رفض) يُعاد الحكم كما هو.
+ *
+ * المصدر الوحيد: خادم الويب على Vercel (مسار POST /api/verify).
+ * بناء APK/الويب الثابت لا يملك خادم — يعود رأساً للمحرك المحلي ولا يحمل أي مفتاح.
  */
 export async function verifyWithGroq(imageDataUrl: string, task: GroqTask): Promise<GroqVerdict | null> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
 
+  // بناء APK/الويب الثابت (التطبيق اللي بينزل على الهاتف): لا خادم ولا مفتاح مضمَّن أبداً.
   const staticExport = typeof process !== "undefined" && process.env.NEXT_PUBLIC_STATIC_EXPORT === "true";
+  if (staticExport) return null;
 
-  // نسخة الويب: لا نرسل المفتاح للمتصفح، بل نطلب التحليل من الخادم فقط.
+  // نسخة الويب: لا نمرر مفتاحاً للمتصفح، بل نطلب التحليل من الخادم فقط.
   // مفتاح Vercel يُقرأ داخل app/api/verify/route.ts مع GROQ_API_KEY.
-  if (!staticExport) {
-    if (serverRouteAvailable === false) return null;
-    const outcome = await callServerRoute(imageDataUrl, task);
-    if (outcome.kind === "verdict") {
-      serverRouteAvailable = true;
-      return outcome.verdict;
-    }
-    if (outcome.kind === "no-server") serverRouteAvailable = false;
-    // لا نرجع لمفتاح مضمّن في حزمة الويب؛ نكتفي بالمحرك المحلي عند الفشل.
-    return null;
+  if (serverRouteAvailable === false) return null;
+  const outcome = await callServerRoute(imageDataUrl, task);
+  if (outcome.kind === "verdict") {
+    serverRouteAvailable = true;
+    return outcome.verdict;
   }
-
-  // بناء APK/الويب الثابت لا يملك خادم Next، لذا يستخدم المفتاح الاختياري
-  // المضمّن وقت البناء فقط. لا يوجد أي مفتاح مستخدم محفوظ على الجهاز.
-  const buildKey = typeof process !== "undefined" ? process.env.NEXT_PUBLIC_GROQ_API_KEY?.trim() : "";
-  return buildKey ? callGroqVision(buildKey, imageDataUrl, task) : null;
+  if (outcome.kind === "no-server") serverRouteAvailable = false;
+  return null;
 }

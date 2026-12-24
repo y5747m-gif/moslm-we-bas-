@@ -121,10 +121,9 @@ jobs:
           GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: npm run build
 
-      # APK/الويب الثابت فقط: المفتاح الاختياري يُضمَّن وقت البناء ويُستخرج منه.
+      # APK/الويب الثابت: لا مفتاح مضمَّن أبداً — تحليل الصور السحابي متاح
+      # للموقع الويب على Vercel عبر /api/verify فقط، والتطبيق يعمل محلياً على الجهاز.
       - name: Export web and sync Capacitor
-        env:
-          NEXT_PUBLIC_GROQ_API_KEY: ${{ secrets.GROQ_API_KEY }}
         run: npm run build:apk
 
       - name: Test native alarm engine
