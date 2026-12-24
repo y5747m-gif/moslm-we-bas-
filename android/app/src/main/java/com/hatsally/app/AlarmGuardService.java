@@ -267,7 +267,10 @@ public class AlarmGuardService extends Service {
             postGuardNotification(cfg, System.currentTimeMillis());
             return;
         }
-        if (!persistedRinging) AlarmStore.clearRingSession(this); // رنين جديد
+        if (!persistedRinging) {
+            AlarmStore.clearRingSession(this); // رنين جديد
+            AlarmStore.setSnoozeCount(this, 0); // جلسة جديدة: تتجدد الغفوة الواحدة
+        }
         AlarmStore.setRinging(this, true);
         AlarmStore.setVerificationRequired(this, true);
         // الرنين القسري (تجربة/اختبار) لا يستهلك موعد اليوم الحقيقي

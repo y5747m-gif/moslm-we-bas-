@@ -404,9 +404,17 @@ export function verifyWaterTap(m: ImageMetrics, attempt = 0): ObjectVerifyResult
     score = Math.min(score, 25);
     tips.push("tipNotFace");
   }
+  // رفض قاطع: ألوان سجاد كثيفة تعني مصلاة/سجادة وليست صنبوراً
+  // (كان أي شيء ملوّن قريباً يمر أحياناً بعد محاولات — أُغلق هذا الباب)
+  if (m.rugColorRatio > 0.3) {
+    score = Math.min(score, 30);
+    tips.push("tipNotMat");
+  }
 
-  // العتبة التكيفية: 58 ثم تنخفض تدريجياً مع المحاولات (بحد أدنى 42)
-  const threshold = Math.max(42, 58 - attempt * 5);
+  // عتبة ثابتة — لا تنخفض مع المحاولات أبداً.
+  // (التخفيض التدريجي السابق كان يُستغل: صوّر أي شيء مراراً حتى تمر الصورة)
+  void attempt;
+  const threshold = 58;
   const coreOk = materialOk && chromeOk && shapeOk && notBlank;
   const valid = score >= threshold && coreOk;
   const confidence = Math.max(5, Math.min(98, Math.round(score)));
@@ -456,8 +464,15 @@ export function verifyPrayerMat(m: ImageMetrics, attempt = 0): ObjectVerifyResul
     score = Math.min(score, 30);
     tips.push("tipNotTap");
   }
+  // رفض قاطع: مشهد معدني/رمادي بلا ألوان سجاد (مغسلة، أوانٍ، أدوات) ليس مصلاة
+  if (m.metallicRatio > 0.2 && m.meanSat < 0.18) {
+    score = Math.min(score, 30);
+    tips.push("tipNotTap");
+  }
 
-  const threshold = Math.max(42, 58 - attempt * 5);
+  // عتبة ثابتة — لا تنخفض مع المحاولات (انظر verifyWaterTap)
+  void attempt;
+  const threshold = 58;
   const coreOk = symOk && colorOk && texOk && notBlank;
   const valid = score >= threshold && coreOk;
   const confidence = Math.max(5, Math.min(98, Math.round(score)));

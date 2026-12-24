@@ -52,6 +52,7 @@ public final class AlarmStore {
     private static final String K_ORIGINAL_ALARM_VOLUME = "originalAlarmVolume";
     private static final String K_ORIGINAL_MUSIC_VOLUME = "originalMusicVolume";
     private static final String K_SNOOZE_UNTIL = "snoozeUntil";
+    private static final String K_SNOOZE_COUNT = "snoozeCount";
     private static final String K_FIRST_RING = "firstRingAt";
     private static final String K_CAPPED = "ringCapped";
     private static final String K_UPDATE_DOWNLOAD_ID = "updateDownloadId";
@@ -253,6 +254,15 @@ public final class AlarmStore {
 
     public static long snoozeUntil(Context ctx) {
         return prefs(ctx).getLong(K_SNOOZE_UNTIL, 0L);
+    }
+
+    /** عدد الغفوات المستعملة في جلسة الرنين الحالية — حد أصلي: غفوة واحدة فقط */
+    public static int snoozeCount(Context ctx) {
+        return prefs(ctx).getInt(K_SNOOZE_COUNT, 0);
+    }
+
+    public static void setSnoozeCount(Context ctx, int count) {
+        prefs(ctx).edit().putInt(K_SNOOZE_COUNT, count).commit();
     }
 
     /** بعد حد الأمان: رنّات قصيرة متكررة بدل الرنين المتواصل */

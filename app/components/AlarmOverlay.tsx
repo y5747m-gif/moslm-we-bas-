@@ -21,6 +21,8 @@ export interface OverlayResult {
   message: string;
   checks: VisionCheck[];
   tips: string[];
+  /** "groq" = تحليل سحابي بالإنترنت، "local" = تحليل على الجهاز */
+  engine?: "groq" | "local";
 }
 
 interface Props {
@@ -50,7 +52,6 @@ interface Props {
   capturedImage: string | null;
   analyzing: boolean;
   result: OverlayResult | null;
-  attempts: number;
   onOpenCamera: () => void;
   onCloseCamera: () => void;
   onCapture: () => void;
@@ -87,7 +88,6 @@ const TEXT = {
     viewMine: "صورتك",
     zoomCaption: "اضغط ✕ للإغلاق",
     grid: "شبكة التوجيه",
-    confirmAnyway: "تأكيد على أي حال",
     tryAgain: "حاول مرة أخرى",
     keepArmed: "المنبه باقٍ لموعده القادم",
     demoDone: "انتهت التجربة",
@@ -120,7 +120,6 @@ const TEXT = {
     viewMine: "Your photo",
     zoomCaption: "Tap ✕ to close",
     grid: "Guide grid",
-    confirmAnyway: "Confirm anyway",
     tryAgain: "Try again",
     keepArmed: "Your alarm stays set for next time",
     demoDone: "Demo finished",
@@ -320,7 +319,7 @@ export default function AlarmOverlay(props: Props) {
 }
 
 function Verification(props: Props) {
-  const { language, tr, tasks, taskIndex, capturedImage, result, analyzing, cameraOpen, cameraError, attempts } = props;
+  const { language, tr, tasks, taskIndex, capturedImage, result, analyzing, cameraOpen, cameraError } = props;
   const x = TEXT[language];
   const ar = language === "ar";
   const task = tasks[taskIndex];
@@ -329,8 +328,12 @@ function Verification(props: Props) {
   const [showGrid, setShowGrid] = useState(true);
   if (!task) return null;
   const mirrored = task.id === "face";
-  const lowConfidence = !!result && !result.valid;
-  const canForce = lowConfidence && (result.confidence >= 30 || attempts >= 2);
+  // لا «تأكيد على أي حال» أبداً — كان يمرّر أي صورة بعد محاولتين ويوقف المنبه.
+  // النجاح وحده (valid) يتقدم، والفشل يعيد التصوير فقط.
+  const failed = !!result && !result.valid;
+  // كاميرا حية فقط أثناء الرنين الحقيقي: رفع المعرض متاح فقط عند تعذر
+  // كاميرا التطبيق (حالة الخطأ) أو في التجربة — يمنع تمرير صورة قديمة جاهزة.
+  const galleryAllowed = props.demo || cameraError !== null;
   const denied = cameraError === "denied" || cameraError === "";
   const missing = cameraError === "missing" || cameraError === "unsupported";
 
@@ -378,7 +381,7 @@ function Verification(props: Props) {
             >
               <ScanEye className="h-3 w-3" /> {x.grid}
             </button>
-            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+            {galleryAllowed && <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />}
           </div>
         </div>
       </div>
@@ -447,30 +450,42 @@ function Verification(props: Props) {
             <button onClick={props.onOpenCamera} className="flex items-center gap-2 rounded-full bg-white px-5 py-3 text-sm font-bold text-black">
               <Camera className="h-4 w-4" /> {tr("tapToOpenCamera")}
             </button>
-            <PhotoButton label={x.phoneCamera} face={task.id === "face"} onChange={props.onFileUpload} />
+            {galleryAllowed && <PhotoButton label={x.phoneCamera} face={task.id === "face"} onChange={props.onFileUpload} />}
           </div>
         )}
       </div>
 
+      {result && (
+        <p className={`mt-2 text-center text-[11px] font-bold ${result.engine === "groq" ? "text-sky-300" : "text-white/50"}`}>
+          {result.engine === "groq" ? `☁️ ${tr("engineCloud")}` : `📴 ${tr("engineLocal")}`}
+        </p>
+      )}
+
       {cameraError === null && capturedImage && (
         <div className="mt-3 grid grid-cols-2 gap-2">
-          <button
-            onClick={props.onConfirm}
-            disabled={analyzing}
-            className={`flex h-14 items-center justify-center gap-2 rounded-full text-sm font-black disabled:opacity-60 ${lowConfidence && !canForce ? "bg-amber-400 text-black" : "bg-emerald-400 text-black"}`}
-          >
-            {analyzing ? (
-              tr("aiAnalyzing")
-            ) : lowConfidence && !canForce ? (
-              <>
-                <RotateCcw className="h-4 w-4" /> {x.tryAgain}
-              </>
-            ) : (
-              <>
-                <Check className="h-4 w-4" /> {canForce ? x.confirmAnyway : tr("confirm")}
-              </>
-            )}
-          </button>
+          {failed ? (
+            <button
+              onClick={props.onRetake}
+              disabled={analyzing}
+              className="flex h-14 items-center justify-center gap-2 rounded-full bg-amber-400 text-sm font-black text-black disabled:opacity-60"
+            >
+              <RotateCcw className="h-4 w-4" /> {x.tryAgain}
+            </button>
+          ) : (
+            <button
+              onClick={props.onConfirm}
+              disabled={analyzing}
+              className="flex h-14 items-center justify-center gap-2 rounded-full bg-emerald-400 text-sm font-black text-black disabled:opacity-60"
+            >
+              {analyzing ? (
+                tr("aiAnalyzing")
+              ) : (
+                <>
+                  <Check className="h-4 w-4" /> {tr("confirm")}
+                </>
+              )}
+            </button>
+          )}
           <button onClick={props.onRetake} disabled={analyzing} className="flex h-14 items-center justify-center gap-2 rounded-full border border-white/25 bg-white/5 text-sm font-bold disabled:opacity-50">
             <RotateCcw className="h-4 w-4" /> {tr("retake")}
           </button>
@@ -486,14 +501,16 @@ function Verification(props: Props) {
               {tr("cancel")}
             </button>
           </div>
-          <div className="mt-2 flex items-center justify-center gap-2 text-xs">
-            <Images className="h-4 w-4 text-emerald-300" />
-            <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
-          </div>
+          {galleryAllowed && (
+            <div className="mt-2 flex items-center justify-center gap-2 text-xs">
+              <Images className="h-4 w-4 text-emerald-300" />
+              <PhotoButton label={x.gallery} face={task.id === "face"} onChange={props.onFileUpload} />
+            </div>
+          )}
         </>
       )}
 
-      {result && !result.valid && result.checks.length > 0 && (
+      {result && !result.valid && (result.checks.length > 0 || result.tips.length > 0) && (
         <div className="mt-3 space-y-2 rounded-3xl border border-white/10 bg-black/40 p-3">
           <div className="grid grid-cols-2 gap-1.5">
             {result.checks.map((c) => (

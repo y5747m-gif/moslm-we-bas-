@@ -29,6 +29,14 @@ public class MainActivity extends BridgeActivity {
     public void onCreate(Bundle savedInstanceState) {
         registerPlugin(AlarmPowerPlugin.class);
         super.onCreate(savedInstanceState);
+        // في نسخة الإصدار: لا تصحيح WebView — يمنع العبث بواجهة التحقق عبر وحدة تحكم USB
+        try {
+            if (getBridge() != null && getBridge().getWebView() != null) {
+                getBridge().getWebView().setWebContentsDebuggingEnabled(false);
+            }
+        } catch (Throwable ignored) {
+            // لا شيء
+        }
         applyAlarmWindowFlags();
         notifyWebOfAlarm(getIntent(), 1500L);
     }

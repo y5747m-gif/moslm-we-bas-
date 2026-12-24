@@ -189,6 +189,7 @@ public class AlarmPowerPlugin extends Plugin {
             // لا نغيّر تسليح المستخدم: الرنين اليدوي/الاختباري يعمل مستقلاً
             AlarmScheduler.cancelSnooze(ctx);
             AlarmStore.setCapped(ctx, false);
+            AlarmStore.setSnoozeCount(ctx, 0);
             AlarmStore.setRinging(ctx, true);
             AlarmScheduler.startGuardService(ctx, AlarmGuardService.ACTION_RING_FORCE);
             call.resolve(buildState(ctx));
@@ -206,6 +207,7 @@ public class AlarmPowerPlugin extends Plugin {
             AlarmStore.setRinging(ctx, false);
             AlarmStore.setVerificationRequired(ctx, false);
             AlarmStore.clearRingSession(ctx);
+            AlarmStore.setSnoozeCount(ctx, 0);
             AlarmGuardService.requestStopRinging(ctx);
             AlarmScheduler.scheduleNext(ctx);
             call.resolve(buildState(ctx));
@@ -220,6 +222,12 @@ public class AlarmPowerPlugin extends Plugin {
         try {
             Context ctx = getContext();
             int seconds = Math.max(5, Math.min(900, readInt(call, "seconds", 300)));
+            // حد أصلي صارم: غفوة واحدة فقط لكل جلسة رنين — لا تعتمد على الواجهة وحدها
+            if (AlarmStore.snoozeCount(ctx) >= 1) {
+                call.reject("snooze already used for this ring");
+                return;
+            }
+            AlarmStore.setSnoozeCount(ctx, 1);
             // الترتيب مهم: سجّل الغفوة قبل إيقاف الرنين حتى لا يُعد اكتمالاً
             AlarmScheduler.scheduleSnooze(ctx, System.currentTimeMillis() + seconds * 1000L);
             AlarmStore.setRinging(ctx, false);

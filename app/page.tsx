@@ -42,8 +42,10 @@ import {
   ExternalLink,
   Music,
   RefreshCw,
+  KeyRound,
 } from "lucide-react";
-import { verifyCapture, warmUpVerification, type VerifyTask } from "../lib/verify";
+import { verifyCapture, warmUpVerification, type VerifyTask, type VerifyEngine } from "../lib/verify";
+import { getDeviceGroqKey, saveDeviceGroqKey, hasBuildGroqKey } from "../lib/groqVerify";
 import { decideAlarm, computeNextRing, getTodayKey } from "../lib/schedule";
 import { checkCritical, enforceRinging, relaxAfterRinging, openNativeAppOr } from "../lib/permissions";
 import PermissionsPanel from "./components/PermissionsPanel";
@@ -402,7 +404,7 @@ const translations = {
     androidDesc: 'القائمة ⋮ ثم "تثبيت التطبيق" أو "Add to Home Screen"',
     iphone: "آيفون",
     iphoneDesc: 'زر المشاركة ⎙ ثم "إضافة إلى الشاشة الرئيسية"',
-    safe: "بلا حسابات ولا إعلانات — صور التحقق تُفحص على جهازك",
+    safe: "بلا حسابات ولا إعلانات — صور التحقق تُفحص على جهازك، وعند الاتصال بالإنترنت وتوفر مفتاح Groq تُرسل للتحليل السحابي",
     installingProgress: "جاري تثبيت المنبه على هاتفك...",
     willAppearSoon: "سيظهر كتطبيق أصلي على الشاشة الرئيسية خلال ثوان",
     alarmDaysTitle: "أيام التكرار 📅",
@@ -502,6 +504,9 @@ const translations = {
     msgFaceNoFace: "لا يوجد وجه - أظهر وجهك للكاميرا",
     msgFaceSmall: "الوجه بعيد - اقترب أكثر",
     msgEyesClosed: "العينان مغلقتان - افتحهما جيداً!",
+    msgScreenPhoto: "يبدو أنها صورة من شاشة أو مطبوعة — صوّر الشيء الحقيقي مباشرة",
+    msgExamplePhoto: "هذه هي الصورة المثال المرفقة مع التطبيق! صوّر الشيء الحقيقي بنفسك",
+    msgDuplicatePhoto: "هذه الصورة استُخدمت من قبل في التحقق — صوّر صورة جديدة",
     cl_photo: "صورة واضحة",
     cl_sharp: "ثبات",
     cl_metal: "معدن",
@@ -518,6 +523,7 @@ const translations = {
     cl_rich: "امتلاء",
     cl_faceFound: "وجه بشري",
     cl_faceSize: "قرب الوجه",
+    cl_singleFace: "وجه واحد فقط",
     cl_eyesOpen: "عينان مفتوحتان",
     tipLight: "حسّن الإضاءة حولك",
     tipSteady: "ثبت يدك أثناء التصوير",
@@ -528,6 +534,7 @@ const translations = {
     tipTapOnly: "اجعل الصنبور وحده في الصورة",
     tipNotFace: "هذه صورة وجه وليست المطلوب",
     tipNotTap: "هذا صنبور وليس مصلاة",
+    tipNotMat: "هذه تبدو سجادة/مصلاة وليست صنبوراً",
     tipMatCenter: "وسّط السجادة في الصورة",
     tipMatWhole: "أظهر السجادة كاملة بحدودها",
     tipMatCloser: "اقترب لتظهر الزخارف",
@@ -536,8 +543,22 @@ const translations = {
     tipFaceCloser: "قرّب وجهك من الكاميرا",
     tipEyesOpen: "افتح عينيك واسعاً وانظر للكاميرا",
     tipFaceRetry: "أعد التصوير بإضاءة أفضل",
+    tipFaceSingle: "أظهر وجهك وحده في الصورة",
+    tipScreenPhoto: "لا تصوّر الشاشات أو الصور المطبوعة — صوّر الواقع مباشرة بالكاميرا",
+    tipExamplePhoto: "صوّر الشيء الحقيقي مباشرة بكاميرا التطبيق الآن",
+    tipDuplicatePhoto: "كل خطوة تحتاج صورة جديدة مختلفة عن السابقة",
     attemptsLabel: "المحاولات",
-    canConfirmAnyway: "يمكنك التأكيد",
+    engineCloud: "تحليل سحابي بالذكاء الاصطناعي (Groq)",
+    engineLocal: "تحليل على الجهاز بدون إنترنت",
+    groqKeyTitle: "تحليل الصور السحابي (Groq) ☁️",
+    groqKeyDesc: "عند توفر الإنترنت يحلّل نموذج رؤية على Groq صورتك (الصنبور/المصلاة/الوجه والعينان مفتوحتان) بدقة عالية ويرفض الصور الجاهزة وصور الشاشات. وبدون إنترنت ينتقل التحقق تلقائياً للمحرك على جهازك. الصق مفتاح Groq الخاص بك ليُحفظ على هذا الجهاز فقط.",
+    groqKeyPlaceholder: "gsk_…الصق مفتاحك هنا",
+    groqKeySave: "حفظ المفتاح على الجهاز",
+    groqKeyClear: "مسح المفتاح",
+    groqKeySaved: "مفتاحك محفوظ على هذا الجهاز ✓ — سيُستخدم أولاً عند توفر الإنترنت",
+    groqKeyBuild: "مفتاح الخادم/البناء مفعّل ✓ — يمكنك أيضاً إضافة مفتاحك الخاص على الجهاز",
+    groqKeyNone: "لا يوجد مفتاح Groq على الجهاز — بدون مفتاح خادم يعمل التحقق على الجهاز فقط (بدون إنترنت)",
+    groqKeyPrivacy: "🔒 المفتاح يُحفظ على جهازك فقط ولا يُرسل إلا لطلبات Groq من هذا الجهاز",
   },
   en: {
     appName: "HatSally - You WILL Pray",
@@ -796,7 +817,7 @@ const translations = {
     androidDesc: 'Menu ⋮ then "Install App" or "Add to Home Screen"',
     iphone: "iPhone",
     iphoneDesc: 'Share button ⎙ then "Add to Home Screen"',
-    safe: "No accounts, no ads — verification photos are checked on your device",
+    safe: "No accounts, no ads — photos are checked on your device, and when online with a Groq key configured they are sent for cloud analysis",
     installingProgress: "Installing alarm on your phone...",
     willAppearSoon: "Will appear as native app on home screen in seconds",
     alarmDaysTitle: "Repeat Days 📅",
@@ -896,6 +917,9 @@ const translations = {
     msgFaceNoFace: "No face - show your face",
     msgFaceSmall: "Face too far - get closer",
     msgEyesClosed: "Eyes closed - open them wide!",
+    msgScreenPhoto: "This looks like a photo of a screen or print — photograph the real thing directly",
+    msgExamplePhoto: "This is the example photo bundled with the app! Photograph the real thing yourself",
+    msgDuplicatePhoto: "This photo was already used for verification — take a new photo",
     cl_photo: "Clear photo",
     cl_sharp: "Steady",
     cl_metal: "Metal",
@@ -912,6 +936,7 @@ const translations = {
     cl_rich: "Fill",
     cl_faceFound: "Human face",
     cl_faceSize: "Face close",
+    cl_singleFace: "Single face",
     cl_eyesOpen: "Eyes open",
     tipLight: "Improve lighting around you",
     tipSteady: "Hold steady while capturing",
@@ -922,6 +947,7 @@ const translations = {
     tipTapOnly: "Keep only the tap in the photo",
     tipNotFace: "This is a face photo, not what's needed",
     tipNotTap: "This is a tap, not a prayer mat",
+    tipNotMat: "This looks like a rug/prayer mat, not a tap",
     tipMatCenter: "Center the mat in the photo",
     tipMatWhole: "Show the whole mat with its borders",
     tipMatCloser: "Get closer to show patterns",
@@ -930,8 +956,22 @@ const translations = {
     tipFaceCloser: "Bring your face closer to camera",
     tipEyesOpen: "Open your eyes wide, look at camera",
     tipFaceRetry: "Retake with better lighting",
+    tipFaceSingle: "Show only your face in the photo",
+    tipScreenPhoto: "Don't photograph screens or prints — photograph reality directly with the camera",
+    tipExamplePhoto: "Photograph the real thing directly with the in-app camera now",
+    tipDuplicatePhoto: "Each step needs a new, different photo",
     attemptsLabel: "Attempts",
-    canConfirmAnyway: "You may confirm",
+    engineCloud: "Cloud AI analysis (Groq)",
+    engineLocal: "On-device analysis (offline)",
+    groqKeyTitle: "Cloud image analysis (Groq) ☁️",
+    groqKeyDesc: "When online, a Groq vision model analyzes your photo (tap / prayer mat / face with eyes open) accurately and rejects pre-made or screen photos. Offline, verification automatically switches to the on-device engine. Paste your own Groq key to store it on this device only.",
+    groqKeyPlaceholder: "gsk_…paste your key here",
+    groqKeySave: "Save key on this device",
+    groqKeyClear: "Clear key",
+    groqKeySaved: "Your key is saved on this device ✓ — it will be used first when online",
+    groqKeyBuild: "Server/build key active ✓ — you can also add your own device key",
+    groqKeyNone: "No Groq key on this device — without a server key, verification runs on-device only (offline)",
+    groqKeyPrivacy: "🔒 The key is stored on this device only and is sent only in Groq requests from this device",
   },
 };
 
@@ -988,7 +1028,25 @@ export default function Page() {
   const [permChecking, setPermChecking] = useState(false);
   const [isMuted, setIsMuted] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
-  const [aiResult, setAiResult] = useState<{ valid: boolean; confidence: number; message: string; checks: VisionCheck[]; tips: string[] } | null>(null);
+  const [aiResult, setAiResult] = useState<{ valid: boolean; confidence: number; message: string; checks: VisionCheck[]; tips: string[]; engine?: VerifyEngine } | null>(null);
+  // مفتاح Groq الخاص بالمستخدم على جهازه (الإعدادات) — فارغ = مفتاح الخادم/البناء أو المحلي فقط
+  const [groqKeyInput, setGroqKeyInput] = useState("");
+  const [groqKeyStatus, setGroqKeyStatus] = useState<"device" | "build" | "none">("none");
+  useEffect(() => {
+    const deviceKey = getDeviceGroqKey();
+    if (deviceKey) {
+      setGroqKeyInput(deviceKey);
+      setGroqKeyStatus("device");
+    } else {
+      setGroqKeyStatus(hasBuildGroqKey() ? "build" : "none");
+    }
+  }, []);
+  const handleSaveGroqKey = () => {
+    const key = groqKeyInput.trim();
+    saveDeviceGroqKey(key || null);
+    setGroqKeyInput(key);
+    setGroqKeyStatus(key ? "device" : hasBuildGroqKey() ? "build" : "none");
+  };
   const [cameraPermissionError, setCameraPermissionError] = useState(false);
   const [cameraErrorCode, setCameraErrorCode] = useState("");
   const [cameraStreamActive, setCameraStreamActive] = useState(false);
@@ -1544,7 +1602,7 @@ export default function Page() {
     imageDataUrl: string,
     taskId: VerificationId,
     attempt: number
-  ): Promise<{ valid: boolean; confidence: number; message: string; checks: VisionCheck[]; tips: string[] }> => {
+  ): Promise<{ valid: boolean; confidence: number; message: string; checks: VisionCheck[]; tips: string[]; engine: VerifyEngine }> => {
     const task = taskId as VerifyTask;
     const r = await verifyCapture(imageDataUrl, task, attempt);
     const dict = translations[language] as unknown as Record<string, string>;
@@ -1554,6 +1612,7 @@ export default function Page() {
       message: dict[r.messageKey] || r.messageKey,
       checks: r.checks,
       tips: r.tips,
+      engine: r.engine,
     };
   }, [language]);
 
@@ -2430,103 +2489,103 @@ export default function Page() {
     }
   };
 
-  const confirmCapture = async (forcePass = false) => {
-    if (!capturedImage) return;
+  // إكمال المهمة الحالية بعد نجاح التحقق فقط — لا مسار تجاوز إطلاقاً
+  const completeCurrentTask = () => {
+    if ("vibrate" in navigator) navigator.vibrate([50, 30, 50, 30, 100]);
+    const updated = [...verificationTasks];
+    updated[currentVerificationIndex].completed = true;
+    updated[currentVerificationIndex].image = capturedImage;
+    setVerificationTasks(updated);
+    if (streamRef.current) {
+      streamRef.current.getTracks().forEach((t) => t.stop());
+    }
+    setIsCameraOpen(false);
+    setCameraStreamActive(false);
+    setCapturedImage(null);
+    setAiResult(null);
+
+    if (currentVerificationIndex < verificationTasks.length - 1) {
+      const nextIndex = currentVerificationIndex + 1;
+      setCurrentVerificationIndex(nextIndex);
+      setVerificationAttempts(0);
+      // النداء للخطوة الجديدة يأتي من تأثير «النداء بالاسم»
+      const nextTaskId = verificationTasks[nextIndex]?.id || "prayer";
+      // فتح الكاميرا تلقائياً للخطوة التالية (بالعدسة المناسبة: أمامية للوجه/خلفية للباقي)
+      void openCamera(nextTaskId as VerificationId);
+    } else {
+      // اكتملت كل المهام - الآن فقط نوقف الصوت
+      completedAtRef.current = Date.now();
+      silence();
+      // إرجاع مستوى الصوت وتحرير قفل الشاشة وإيقاف الرنين الأصلي
+      void relaxAfterRinging();
+      setAlarmStage("completed");
+      if (!isDemo) {
+        // يبقى المنبه مسلحاً - الفحص الدوري هو من ينهي المدد المحدودة
+        setIsAlarmActive(true);
+        localStorage.setItem("hatsally-alarm-active", "true");
+        void armNativeEngine({ keepLastFired: true });
+      }
+      navigator.serviceWorker?.controller?.postMessage({ type: "ALARM_COMPLETED", name: userName });
+      if (!muted) {
+        const successText = language === "ar" ? `هيا اذهب للمسجد فصلي يا ${userName}! أحسنت الوضوء والاستيقاظ!` : `Come on ${userName}, go to the mosque and pray! Well done waking up and wudu!`;
+        if (isNativeApp) {
+          void nativeSpeak(successText, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
+        } else if ("speechSynthesis" in window) {
+          const ut = new SpeechSynthesisUtterance(successText);
+          ut.lang = language === "ar" ? "ar-SA" : "en-US";
+          ut.pitch = 0.42;
+          ut.rate = 0.88;
+          const bestMale = getBestMaleVoice(language === "ar" ? "ar" : "en");
+          if (bestMale) ut.voice = bestMale;
+          window.speechSynthesis.speak(ut);
+        }
+      }
+    }
+  };
+
+  const confirmCapture = async () => {
+    if (!capturedImage || aiAnalyzing) return;
     const currentTaskId = verificationTasks[currentVerificationIndex]?.id;
     if (!currentTaskId) return;
 
-    // If forcePass from UI (user pressed confirm anyway after low confidence)
-    if (forcePass && aiResult) {
-      // صارم: يُسمح بالتأكيد اليدوي فقط عند ثقة ≥30 أو بعد محاولتين
-      if (aiResult.confidence < 25 && verificationAttempts < 2) {
-        // Still too low, require at least one more try
-        if ("vibrate" in navigator) navigator.vibrate([100, 50, 100]);
-        return;
-      }
-      // Force valid
-      setAiResult({ ...aiResult, valid: true, message: language === "ar" ? "تم التأكيد ✓" : "Confirmed ✓" });
-    } else {
-      // تشغيل تحليل AI
-      setAiAnalyzing(true);
-      setAiResult(null);
-      try {
-        let aiCheck = await analyzeImageWithAI(capturedImage, currentTaskId, verificationAttempts);
-
-        setAiResult(aiCheck);
-        setAiAnalyzing(false);
-        setVerificationAttempts(prev => prev + 1);
-
-        if (!aiCheck.valid) {
-          // فشل التحليل - نعرض الفحوصات والنصائح، والمستخدم يعيد التصوير
-          // زر "تأكيد على أي حال" يظهر فقط عند ثقة ≥30 أو بعد محاولتين
-          if ("vibrate" in navigator) navigator.vibrate([80, 40, 80]);
-          return;
-        }
-      } catch (e) {
-        console.error("AI analysis error", e);
-        setAiAnalyzing(false);
-        // عند الخطأ: فشل آمن مع إمكانية إعادة المحاولة (لا تمرير تلقائي)
-        setAiResult({
-          valid: false,
-          confidence: 10,
-          message: language === "ar" ? "تعذر تحليل الصورة - أعد التصوير" : "Analysis failed - retake photo",
-          checks: [],
-          tips: ["tipFaceRetry"],
-        });
-      }
+    // نتيجة سابقة ناجحة: تقدّم فقط (لا يُعاد تحليلها)
+    if (aiResult?.valid) {
+      completeCurrentTask();
+      return;
     }
-
-      // نجح التحليل
-      if ("vibrate" in navigator) navigator.vibrate([50, 30, 50, 30, 100]);
-      const updated = [...verificationTasks];
-      updated[currentVerificationIndex].completed = true;
-      updated[currentVerificationIndex].image = capturedImage;
-      setVerificationTasks(updated);
-      if (streamRef.current) {
-        streamRef.current.getTracks().forEach((t) => t.stop());
-      }
-      setIsCameraOpen(false);
-      setCameraStreamActive(false);
+    // نتيجة سابقة فاشلة: الزر يعني إعادة التصوير — أبداً ليس «مرّر على أي حال»
+    if (aiResult && !aiResult.valid) {
       setCapturedImage(null);
       setAiResult(null);
+      return;
+    }
 
-      if (currentVerificationIndex < verificationTasks.length - 1) {
-        const nextIndex = currentVerificationIndex + 1;
-        setCurrentVerificationIndex(nextIndex);
-        setVerificationAttempts(0);
-        // النداء للخطوة الجديدة يأتي من تأثير «النداء بالاسم»
-        const nextTaskId = verificationTasks[nextIndex]?.id || "prayer";
-        // فتح الكاميرا تلقائياً للخطوة التالية (بالعدسة المناسبة: أمامية للوجه/خلفية للباقي)
-        void openCamera(nextTaskId as VerificationId);
-      } else {
-        // اكتملت كل المهام - الآن فقط نوقف الصوت
-        completedAtRef.current = Date.now();
-        silence();
-        // إرجاع مستوى الصوت وتحرير قفل الشاشة وإيقاف الرنين الأصلي
-        void relaxAfterRinging();
-        setAlarmStage("completed");
-        if (!isDemo) {
-          // يبقى المنبه مسلحاً - الفحص الدوري هو من ينهي المدد المحدودة
-          setIsAlarmActive(true);
-          localStorage.setItem("hatsally-alarm-active", "true");
-          void armNativeEngine({ keepLastFired: true });
-        }
-        navigator.serviceWorker?.controller?.postMessage({ type: "ALARM_COMPLETED", name: userName });
-        if (!muted) {
-          const successText = language === "ar" ? `هيا اذهب للمسجد فصلي يا ${userName}! أحسنت الوضوء والاستيقاظ!` : `Come on ${userName}, go to the mosque and pray! Well done waking up and wudu!`;
-          if (isNativeApp) {
-            void nativeSpeak(successText, { lang: language === "ar" ? "ar-SA" : "en-US", rate: 0.92, pitch: 0.7 });
-          } else if ("speechSynthesis" in window) {
-            const ut = new SpeechSynthesisUtterance(successText);
-            ut.lang = language === "ar" ? "ar-SA" : "en-US";
-            ut.pitch = 0.42;
-            ut.rate = 0.88;
-            const bestMale = getBestMaleVoice(language === "ar" ? "ar" : "en");
-            if (bestMale) ut.voice = bestMale;
-            window.speechSynthesis.speak(ut);
-          }
-        }
+    // أول ضغطة: تشغيل التحليل (سحابي Groq عند التوفر، وإلا المحرك المحلي)
+    setAiAnalyzing(true);
+    setAiResult(null);
+    try {
+      const aiCheck = await analyzeImageWithAI(capturedImage, currentTaskId, verificationAttempts);
+      setAiResult(aiCheck);
+      setVerificationAttempts((prev) => prev + 1);
+      if (!aiCheck.valid) {
+        // فشل التحليل - نعرض الفحوصات والنصائح، والمنبه يظل يرن حتى ينجح تصوير صحيح
+        if ("vibrate" in navigator) navigator.vibrate([80, 40, 80]);
+        return;
       }
+      completeCurrentTask();
+    } catch (e) {
+      console.error("AI analysis error", e);
+      // عند الخطأ: فشل آمن مع إمكانية إعادة المحاولة (لا تمرير تلقائي)
+      setAiResult({
+        valid: false,
+        confidence: 10,
+        message: language === "ar" ? "تعذر تحليل الصورة - أعد التصوير" : "Analysis failed - retake photo",
+        checks: [],
+        tips: ["tipFaceRetry"],
+      });
+    } finally {
+      setAiAnalyzing(false);
+    }
   };
 
   const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -2740,15 +2799,7 @@ export default function Page() {
   };
 
   const handleConfirmCapture = () => {
-    if (aiResult && !aiResult.valid) {
-      // تأكيد يدوي فقط عند ثقة ≥30 أو بعد محاولتين، وإلا إعادة تحليل
-      if (aiResult.confidence >= 30 || verificationAttempts >= 2) {
-        void confirmCapture(true);
-        return;
-      }
-      setAiResult(null);
-    }
-    void confirmCapture(false);
+    void confirmCapture();
   };
 
   const attachVideo = useCallback((el: HTMLVideoElement | null) => {
@@ -3880,6 +3931,44 @@ export default function Page() {
               </div>
               <p className={`mt-3 flex items-center gap-1.5 text-[11px] ${textFaint}`}><Check className="w-3.5 h-3.5 text-emerald-500" />{t.toneSaved}</p>
             </div>
+            {/* تحليل الصور السحابي Groq — مفتاح المستخدم على جهازه فقط */}
+            <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
+              <h3 className="font-bold text-base flex items-center gap-2 mb-2"><KeyRound className="w-5 h-5 text-sky-400" />{t.groqKeyTitle}</h3>
+              <p className={`text-[11px] leading-relaxed ${textFaint} mb-3`}>{t.groqKeyDesc}</p>
+              <div className="flex flex-col sm:flex-row gap-2">
+                <input
+                  type="password"
+                  dir="ltr"
+                  autoComplete="off"
+                  value={groqKeyInput}
+                  onChange={(e) => setGroqKeyInput(e.target.value)}
+                  placeholder={t.groqKeyPlaceholder}
+                  className={`flex-1 h-11 rounded-xl px-3 text-left font-mono text-sm outline-none border ${isDark ? "bg-black/30 border-white/10 text-white" : "bg-white border-zinc-200 text-zinc-900"}`}
+                />
+                <button
+                  onClick={handleSaveGroqKey}
+                  className="h-11 px-5 rounded-full bg-gradient-to-br from-sky-400 to-teal-500 text-black text-sm font-black shrink-0"
+                >
+                  {t.groqKeySave}
+                </button>
+                {groqKeyStatus === "device" && (
+                  <button
+                    onClick={() => {
+                      setGroqKeyInput("");
+                      saveDeviceGroqKey(null);
+                      setGroqKeyStatus(hasBuildGroqKey() ? "build" : "none");
+                    }}
+                    className={`h-11 px-4 rounded-full text-sm font-bold shrink-0 border ${isDark ? "border-white/15 bg-white/5 hover:bg-white/10" : "border-zinc-200 bg-zinc-100 hover:bg-zinc-200"}`}
+                  >
+                    {t.groqKeyClear}
+                  </button>
+                )}
+              </div>
+              <p className={`mt-3 text-[11px] font-bold leading-relaxed ${groqKeyStatus === "device" ? "text-emerald-400" : textFaint}`}>
+                {groqKeyStatus === "device" ? t.groqKeySaved : groqKeyStatus === "build" ? t.groqKeyBuild : t.groqKeyNone}
+              </p>
+              <p className={`mt-1 text-[11px] leading-relaxed ${textFaint}`}>{t.groqKeyPrivacy}</p>
+            </div>
             {/* تحديثات التطبيق: الحالة الحالية + فحص يدوي + تنفيذ التحديث */}
             <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
               <h3 className="font-bold text-base flex items-center gap-2 mb-2"><RefreshCw className="w-5 h-5 text-emerald-500" />{t.updateSectionTitle}</h3>
@@ -4427,7 +4516,6 @@ export default function Page() {
           capturedImage={capturedImage}
           analyzing={aiAnalyzing}
           result={aiResult}
-          attempts={verificationAttempts}
           onOpenCamera={() => void openCamera(verificationTasks[currentVerificationIndex]?.id)}
           onCloseCamera={stopCamera}
           onCapture={capturePhoto}
