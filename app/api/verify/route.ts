@@ -5,7 +5,7 @@
  * المفتاح GROQ_API_KEY يعيش هنا server-side فقط ولا يصل للمتصفح أبداً.
  * في بناء APK الثابت (output: export) لا يوجد خادم — العميل يتخطى
  * هذا المسار تماماً (NEXT_PUBLIC_STATIC_EXPORT) ويستخدم المفتاح
- * المضرس وقت البناء أو مفتاح المستخدم على جهازه، وإلا المحرك المحلي.
+ * الاختياري المضرس وقت البناء، وإلا المحرك المحلي.
  */
 import { NextResponse } from "next/server";
 import { callGroqVision, type GroqTask } from "../../../lib/groqVerify";
@@ -16,9 +16,10 @@ const MAX_IMAGE_LENGTH = 2_000_000;
 const TASKS: GroqTask[] = ["water", "prayer", "face"];
 
 export async function POST(req: Request) {
-  const apiKey = process.env.GROQ_API_KEY?.trim() || process.env.NEXT_PUBLIC_GROQ_API_KEY?.trim();
+  // مفتاح Vercel فقط: لا نقرأ مفتاحاً عاماً من حزمة المتصفح هنا.
+  const apiKey = process.env.GROQ_API_KEY?.trim();
   if (!apiKey) {
-    // العميل يفهم configured:false = لا خادم — يرجع للمسار المباشر/المحلي
+    // العميل يفهم configured:false = لا خادم — يرجع للمحرك المحلي
     return NextResponse.json({ configured: false }, { status: 503 });
   }
 

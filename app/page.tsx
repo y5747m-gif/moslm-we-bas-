@@ -42,10 +42,8 @@ import {
   ExternalLink,
   Music,
   RefreshCw,
-  KeyRound,
 } from "lucide-react";
 import { verifyCapture, warmUpVerification, type VerifyTask, type VerifyEngine } from "../lib/verify";
-import { getDeviceGroqKey, saveDeviceGroqKey, hasBuildGroqKey } from "../lib/groqVerify";
 import { decideAlarm, computeNextRing, getTodayKey } from "../lib/schedule";
 import { checkCritical, enforceRinging, relaxAfterRinging, openNativeAppOr } from "../lib/permissions";
 import PermissionsPanel from "./components/PermissionsPanel";
@@ -399,7 +397,7 @@ const translations = {
     androidDesc: 'القائمة ⋮ ثم "تثبيت التطبيق" أو "Add to Home Screen"',
     iphone: "آيفون",
     iphoneDesc: 'زر المشاركة ⎙ ثم "إضافة إلى الشاشة الرئيسية"',
-    safe: "بلا حسابات ولا إعلانات — صور التحقق تُفحص على جهازك، وعند الاتصال بالإنترنت وتوفر مفتاح Groq تُرسل للتحليل السحابي",
+    safe: "بلا حسابات ولا إعلانات — صور التحقق تُفحص على جهازك، وعند الاتصال بالإنترنت تُرسل للتحليل السحابي عبر خادم Vercel",
     installingProgress: "جاري تثبيت المنبه على هاتفك...",
     willAppearSoon: "سيظهر كتطبيق أصلي على الشاشة الرئيسية خلال ثوان",
     alarmDaysTitle: "أيام التكرار 📅",
@@ -542,15 +540,6 @@ const translations = {
     attemptsLabel: "المحاولات",
     engineCloud: "تحليل سحابي بالذكاء الاصطناعي (Groq)",
     engineLocal: "تحليل على الجهاز بدون إنترنت",
-    groqKeyTitle: "تحليل الصور السحابي (Groq) ☁️",
-    groqKeyDesc: "عند توفر الإنترنت يحلّل نموذج رؤية على Groq صورتك (الصنبور/المصلاة/الوجه والعينان مفتوحتان) بدقة عالية ويرفض الصور الجاهزة وصور الشاشات. وبدون إنترنت ينتقل التحقق تلقائياً للمحرك على جهازك. الصق مفتاح Groq الخاص بك ليُحفظ على هذا الجهاز فقط.",
-    groqKeyPlaceholder: "gsk_…الصق مفتاحك هنا",
-    groqKeySave: "حفظ المفتاح على الجهاز",
-    groqKeyClear: "مسح المفتاح",
-    groqKeySaved: "مفتاحك محفوظ على هذا الجهاز ✓ — سيُستخدم أولاً عند توفر الإنترنت",
-    groqKeyBuild: "مفتاح الخادم/البناء مفعّل ✓ — يمكنك أيضاً إضافة مفتاحك الخاص على الجهاز",
-    groqKeyNone: "لا يوجد مفتاح Groq على الجهاز — بدون مفتاح خادم يعمل التحقق على الجهاز فقط (بدون إنترنت)",
-    groqKeyPrivacy: "🔒 المفتاح يُحفظ على جهازك فقط ولا يُرسل إلا لطلبات Groq من هذا الجهاز",
   },
   en: {
     appName: "HatSally - You WILL Pray",
@@ -951,15 +940,6 @@ const translations = {
     attemptsLabel: "Attempts",
     engineCloud: "Cloud AI analysis (Groq)",
     engineLocal: "On-device analysis (offline)",
-    groqKeyTitle: "Cloud image analysis (Groq) ☁️",
-    groqKeyDesc: "When online, a Groq vision model analyzes your photo (tap / prayer mat / face with eyes open) accurately and rejects pre-made or screen photos. Offline, verification automatically switches to the on-device engine. Paste your own Groq key to store it on this device only.",
-    groqKeyPlaceholder: "gsk_…paste your key here",
-    groqKeySave: "Save key on this device",
-    groqKeyClear: "Clear key",
-    groqKeySaved: "Your key is saved on this device ✓ — it will be used first when online",
-    groqKeyBuild: "Server/build key active ✓ — you can also add your own device key",
-    groqKeyNone: "No Groq key on this device — without a server key, verification runs on-device only (offline)",
-    groqKeyPrivacy: "🔒 The key is stored on this device only and is sent only in Groq requests from this device",
   },
 };
 
@@ -1017,24 +997,6 @@ export default function Page() {
   const [isMuted, setIsMuted] = useState(false);
   const [aiAnalyzing, setAiAnalyzing] = useState(false);
   const [aiResult, setAiResult] = useState<{ valid: boolean; confidence: number; message: string; checks: VisionCheck[]; tips: string[]; engine?: VerifyEngine } | null>(null);
-  // مفتاح Groq الخاص بالمستخدم على جهازه (الإعدادات) — فارغ = مفتاح الخادم/البناء أو المحلي فقط
-  const [groqKeyInput, setGroqKeyInput] = useState("");
-  const [groqKeyStatus, setGroqKeyStatus] = useState<"device" | "build" | "none">("none");
-  useEffect(() => {
-    const deviceKey = getDeviceGroqKey();
-    if (deviceKey) {
-      setGroqKeyInput(deviceKey);
-      setGroqKeyStatus("device");
-    } else {
-      setGroqKeyStatus(hasBuildGroqKey() ? "build" : "none");
-    }
-  }, []);
-  const handleSaveGroqKey = () => {
-    const key = groqKeyInput.trim();
-    saveDeviceGroqKey(key || null);
-    setGroqKeyInput(key);
-    setGroqKeyStatus(key ? "device" : hasBuildGroqKey() ? "build" : "none");
-  };
   const [cameraPermissionError, setCameraPermissionError] = useState(false);
   const [cameraErrorCode, setCameraErrorCode] = useState("");
   const [cameraStreamActive, setCameraStreamActive] = useState(false);
@@ -3865,44 +3827,6 @@ export default function Page() {
                 })}
               </div>
               <p className={`mt-3 flex items-center gap-1.5 text-[11px] ${textFaint}`}><Check className="w-3.5 h-3.5 text-emerald-500" />{t.toneSaved}</p>
-            </div>
-            {/* تحليل الصور السحابي Groq — مفتاح المستخدم على جهازه فقط */}
-            <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
-              <h3 className="font-bold text-base flex items-center gap-2 mb-2"><KeyRound className="w-5 h-5 text-sky-400" />{t.groqKeyTitle}</h3>
-              <p className={`text-[11px] leading-relaxed ${textFaint} mb-3`}>{t.groqKeyDesc}</p>
-              <div className="flex flex-col sm:flex-row gap-2">
-                <input
-                  type="password"
-                  dir="ltr"
-                  autoComplete="off"
-                  value={groqKeyInput}
-                  onChange={(e) => setGroqKeyInput(e.target.value)}
-                  placeholder={t.groqKeyPlaceholder}
-                  className={`flex-1 h-11 rounded-xl px-3 text-left font-mono text-sm outline-none border ${isDark ? "bg-black/30 border-white/10 text-white" : "bg-white border-zinc-200 text-zinc-900"}`}
-                />
-                <button
-                  onClick={handleSaveGroqKey}
-                  className="h-11 px-5 rounded-full bg-gradient-to-br from-sky-400 to-teal-500 text-black text-sm font-black shrink-0"
-                >
-                  {t.groqKeySave}
-                </button>
-                {groqKeyStatus === "device" && (
-                  <button
-                    onClick={() => {
-                      setGroqKeyInput("");
-                      saveDeviceGroqKey(null);
-                      setGroqKeyStatus(hasBuildGroqKey() ? "build" : "none");
-                    }}
-                    className={`h-11 px-4 rounded-full text-sm font-bold shrink-0 border ${isDark ? "border-white/15 bg-white/5 hover:bg-white/10" : "border-zinc-200 bg-zinc-100 hover:bg-zinc-200"}`}
-                  >
-                    {t.groqKeyClear}
-                  </button>
-                )}
-              </div>
-              <p className={`mt-3 text-[11px] font-bold leading-relaxed ${groqKeyStatus === "device" ? "text-emerald-400" : textFaint}`}>
-                {groqKeyStatus === "device" ? t.groqKeySaved : groqKeyStatus === "build" ? t.groqKeyBuild : t.groqKeyNone}
-              </p>
-              <p className={`mt-1 text-[11px] leading-relaxed ${textFaint}`}>{t.groqKeyPrivacy}</p>
             </div>
             {/* تحديثات التطبيق: الحالة الحالية + فحص يدوي + تنفيذ التحديث */}
             <div className={`${glassClass} rounded-[2rem] p-6 border lg:col-span-2 ${isDark ? "border-white/10" : "border-zinc-900/5"}`}>
