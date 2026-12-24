@@ -7,16 +7,14 @@
  * lib/verify.ts تلقائياً للمحرك المحلي على الجهاز (lib/vision + lib/face).
  *
  * ترتيب مصادر المفتاح:
- *  1) مفتاح يضعه المستخدم بنفسه من الإعدادات — يُحفظ على جهازه فقط
- *     (localStorage) ولا يغادر الجهاز إلا كطلب Groq مباشر منه.
- *  2) مسار الخادم POST /api/verify (نسخة الويب على Vercel مثلاً):
- *     المفتاح GROQ_API_KEY يعيش على الخادم server-side ولا يظهر للمستخدم.
- *  3) NEXT_PUBLIC_GROQ_API_KEY المضرس زمن البناء (بنية APK الثابتة):
- *     ⚠️ يصبح المفتاح داخل حزمة التطبيق ويمكن استخراجه منها — يُستخدم
- *     فقط إن لم يوجد مصدر آخر، ويُنصح بمفتاح مقيد/خاص لكل مستخدم.
+ *  1) نسخة الويب: مسار الخادم POST /api/verify. المفتاح GROQ_API_KEY
+ *     يعيش على الخادم server-side (Vercel) ولا يظهر للمتصفح أبداً.
+ *  2) APK/الويب الثابت فقط: NEXT_PUBLIC_GROQ_API_KEY الاختياري زمن البناء.
+ *     ⚠️ يصبح المفتاح داخل حزمة التطبيق ويمكن استخراجه منها؛ لذلك لا يُستخدم
+ *     هذا المسار في نسخة الويب العادية.
  *
- * آمن للاستيراد من الخادم (route.ts) والمتصفح معاً: لا لمس لـ window
- * إلا محمياً بـ typeof، ولا أسرار في أعلى الوحدة.
+ * لا يوجد مفتاح مستخدم محفوظ على الجهاز. آمن للاستيراد من الخادم (route.ts)
+ * والمتصفح معاً: لا لمس لـ window إلا محمياً بـ typeof، ولا أسرار في أعلى الوحدة.
  */
 
 export type GroqTask = "water" | "prayer" | "face";
@@ -196,36 +194,7 @@ export function combineOnlineVerdict(input: OnlineCombineInput): {
 }
 
 // ------------------------------------------------------------------
-// مفتاح المستخدم على جهازه (من الإعدادات) — لا يغادر الجهاز إلا لطلب Groq
-// ------------------------------------------------------------------
-const DEVICE_KEY_STORAGE = "hatsally-groq-key";
-
-export function getDeviceGroqKey(): string | null {
-  try {
-    if (typeof localStorage === "undefined") return null;
-    return localStorage.getItem(DEVICE_KEY_STORAGE)?.trim() || null;
-  } catch {
-    return null;
-  }
-}
-
-export function saveDeviceGroqKey(key: string | null): void {
-  try {
-    if (typeof localStorage === "undefined") return;
-    if (key && key.trim()) localStorage.setItem(DEVICE_KEY_STORAGE, key.trim());
-    else localStorage.removeItem(DEVICE_KEY_STORAGE);
-  } catch {
-    /* وضع خاص/مقيد — تجاهل */
-  }
-}
-
-/** هل توجد نسخة مضمنة وقت البناء؟ (للإشارة في الإعدادات فقط) */
-export function hasBuildGroqKey(): boolean {
-  return typeof process !== "undefined" ? !!process.env.NEXT_PUBLIC_GROQ_API_KEY?.trim() : false;
-}
-
-// ------------------------------------------------------------------
-// نداء Groq المباشر (من الجهاز بمفتاحه، أو من الخادم بمفتاح الخادم)
+// نداء Groq من الخادم، أو من بناء APK الثابت عند تفعيله
 // ------------------------------------------------------------------
 function withTimeoutSignal(ms: number): { signal: AbortSignal; done: () => void } {
   const controller = new AbortController();
@@ -290,7 +259,7 @@ export async function callGroqVision(
 }
 
 // ------------------------------------------------------------------
-// مسار خادم الويب POST /api/verify ثم نداء مباشر — واجهة المنسّق الوحيدة
+// مسار خادم الويب POST /api/verify — واجهة الويب المنسقة الوحيدة
 // ------------------------------------------------------------------
 let serverRouteAvailable: boolean | null = null;
 
@@ -329,25 +298,24 @@ async function callServerRoute(imageDataUrl: string, task: GroqTask): Promise<Se
 export async function verifyWithGroq(imageDataUrl: string, task: GroqTask): Promise<GroqVerdict | null> {
   if (typeof navigator !== "undefined" && navigator.onLine === false) return null;
 
-  // 1) مفتاح المستخدم نفسه على الجهاز — الأفضل أمنياً وحصةً
-  const deviceKey = getDeviceGroqKey();
-  if (deviceKey) return callGroqVision(deviceKey, imageDataUrl, task);
-
-  // 2) خادم الويب (لا يُجرَّب في بناء APK الثابت — NEXT_PUBLIC_STATIC_EXPORT)
   const staticExport = typeof process !== "undefined" && process.env.NEXT_PUBLIC_STATIC_EXPORT === "true";
-  if (!staticExport && serverRouteAvailable !== false) {
+
+  // نسخة الويب: لا نرسل المفتاح للمتصفح، بل نطلب التحليل من الخادم فقط.
+  // مفتاح Vercel يُقرأ داخل app/api/verify/route.ts مع GROQ_API_KEY.
+  if (!staticExport) {
+    if (serverRouteAvailable === false) return null;
     const outcome = await callServerRoute(imageDataUrl, task);
     if (outcome.kind === "verdict") {
       serverRouteAvailable = true;
       return outcome.verdict;
     }
     if (outcome.kind === "no-server") serverRouteAvailable = false;
-    // عند خطأ الخادم نجرّب النداء المباشر بمفتاح البناء إن وُجد ثم يرجع (null) للمحلي
+    // لا نرجع لمفتاح مضمّن في حزمة الويب؛ نكتفي بالمحرك المحلي عند الفشل.
+    return null;
   }
 
-  // 3) مفتاح مضمّن وقت البناء (APK/ويب ثابت) — انظر تحذير التضمين في الأعلى
+  // بناء APK/الويب الثابت لا يملك خادم Next، لذا يستخدم المفتاح الاختياري
+  // المضمّن وقت البناء فقط. لا يوجد أي مفتاح مستخدم محفوظ على الجهاز.
   const buildKey = typeof process !== "undefined" ? process.env.NEXT_PUBLIC_GROQ_API_KEY?.trim() : "";
-  if (buildKey) return callGroqVision(buildKey, imageDataUrl, task);
-
-  return null;
+  return buildKey ? callGroqVision(buildKey, imageDataUrl, task) : null;
 }
