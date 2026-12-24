@@ -1,23 +1,25 @@
 {
-  "version": "5.7.0",
-  "versionCode": 57000,
+  "version": "5.8.0",
+  "versionCode": 58000,
   "sizeLabel": "6.1 MB",
-  "sizeBytes": 6432125,
+  "sizeBytes": 6439625,
   "downloadUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest/download/hatsally.apk",
   "releasePageUrl": "https://github.com/y5747m-gif/moslm-we-bas-/releases/latest",
-  "updatedAt": "2026-12-23T13:39:09.287Z",
+  "updatedAt": "2026-12-24T14:36:29.246Z",
   "notes": [
     {
-      "version": "5.7.0",
+      "version": "5.8.0",
       "ar": [
-        "اختر نغمة المنبه من هاتفك: أي ملف صوتي أو أي نغمة من نغمات الهاتف، وترنّ حتى والتطبيق مغلق",
-        "ضبط كل الصفحات في منتصف الشاشة: لم تعد صفحة المنبه مقصوصة من الجهة اليسرى",
-        "الشريط العلوي لا يخرج عن الشاشة ولا يختفي خلف ساعة الهاتف"
+        "تحقق أذكى بالصور: عند توفر الإنترنت يحلل نموذج Groq صورة الصنبور والمصلاة والوجه بعينين مفتوحتين ويرفض صور الشاشات والصور الجاهزة، وبدون إنترنت ينتقل التحقق تلقائياً للتحليل على جهازك",
+        "أُغلقت ثغرات الخداع: أُلغي «التأكيد على أي حال» نهائياً، ولا تُقبل صورة مثال التطبيق أو صورة سبق استعمالها، والتصوير بالكاميرا الحية فقط أثناء الرنين الحقيقي",
+        "غفوة واحدة فقط لكل رنين يفرضها محرك الهاتف الأصلي نفسه حتى لو أُغلق التطبيق",
+        "أضف مفتاح Groq الخاص بك من الإعدادات (قسم تحليل الصور السحابي) ليُحفظ على جهازك ويُستخدم أولاً عند الاتصال"
       ],
       "en": [
-        "Use your own alarm tone: any audio file or ringtone on your phone, and it rings even when the app is closed",
-        "All pages are now centered on the screen: the Alarm page is no longer cut off at the side",
-        "The top bar fits the screen and no longer hides behind the phone's status bar"
+        "Smarter photo verification: when online, a Groq vision model checks your tap, prayer mat and face-with-eyes-open photos and rejects screen/pre-made photos; offline it automatically switches to on-device analysis",
+        "Cheat holes closed: “confirm anyway” is gone for good, the app's example photo and previously used photos are rejected, and live-camera capture only during a real ring",
+        "Only one snooze per ring, enforced by the native phone engine itself — even if you close the app",
+        "Add your own Groq key in Settings (Cloud image analysis) to keep it on your device and use it first when online"
       ]
     }
   ]
